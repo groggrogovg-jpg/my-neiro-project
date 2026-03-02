@@ -169,7 +169,18 @@ function PayButton({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planId, planType }),
       });
-      const data = await res.json();
+
+      const text = await res.text();
+      if (!text.trim()) {
+        throw new Error("Сервер вернул пустой ответ. Попробуйте ещё раз.");
+      }
+      let data: any;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(`Ошибка сервера (некорректный ответ). Попробуйте ещё раз.`);
+      }
+
       if (data.url) {
         localStorage.setItem("kardo_pending_payment", JSON.stringify({ label: data.label, stars: data.stars }));
         window.open(data.url, "_blank");

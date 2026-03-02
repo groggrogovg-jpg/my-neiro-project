@@ -4,15 +4,25 @@ import { storage } from "./storage";
 import multer from "multer";
 import OpenAI from "openai";
 import axios from "axios";
-import fs from "fs";
 import path from "path";
-import FormData from "form-data";
 import crypto from "crypto";
-import { getPrice, PRICING_PLANS, SUBSCRIPTION_PLANS, TEST_MODE } from "../shared/schema";
 
-const YM_TOKEN = process.env.YOOMONEY_ACCESS_TOKEN || "";
 const YM_NOTIFY_SECRET = process.env.YOOMONEY_NOTIFICATION_SECRET || "";
-const YM_API = "https://yoomoney.ru/api";
+
+const TEST_MODE = true;
+function getTestPrice(realPrice: number): number {
+  return TEST_MODE ? Math.max(1, Math.round(realPrice * 0.01)) : realPrice;
+}
+
+const PLAN_DATA: Record<string, { price: number; starsIncluded: number; name: string }> = {
+  single:    { price: 400,  starsIncluded: 7,    name: "Поштучно" },
+  start:     { price: 2500, starsIncluded: 70,   name: "Старт" },
+  opt:       { price: 6000, starsIncluded: 210,  name: "Опт" },
+  brand:     { price: 9000, starsIncluded: 360,  name: "Бренд" },
+  mini:      { price: 1500, starsIncluded: 210,  name: "Мини" },
+  standard:  { price: 4000, starsIncluded: 700,  name: "Стандарт" },
+  unlimited: { price: 9000, starsIncluded: 2100, name: "Безлимит" },
+};
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -34,29 +44,31 @@ async function uploadImageToKie(buffer: Buffer, filename: string): Promise<strin
   const mimeType = `image/${ext === "jpg" ? "jpeg" : ext}`;
   const dataUrl = `data:${mimeType};base64,${base64}`;
 
-  console.log(`[kie.ai] Uploading image: ${filename} (${buffer.length} bytes)`);
+  console.log(`[kie.ai] ▶ Uploading image: ${filename} (${buffer.length} bytes)`);
 
   const response = await axios.post(
     KIE_UPLOAD_URL,
+    { base64Data: dataUrl, uploadPath: "images/product-cards", fileName: filename },
     {
-      base64Data: dataUrl,
-      uploadPath: "images/product-cards",
-      fileName: filename,
-    },
-    {
-      headers: {
-        Authorization: `Bearer ${KIE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
+      headers: { Authorization: `Bearer ${KIE_API_KEY}`, "Content-Type": "application/json" },
       timeout: 60000,
     }
   );
 
-  console.log(`[kie.ai] Upload response:`, JSON.stringify(response.data));
+  console.log(`[kie.ai] Upload raw response:`, JSON.stringify(response.data));
 
-  if (response.data?.data?.downloadUrl) return response.data.data.downloadUrl;
-  if (response.data?.data?.url) return response.data.data.url;
-  if (response.data?.data?.fileUrl) return response.data.data.fileUrl;
+  if (response.data?.data?.downloadUrl) {
+    console.log(`[kie.ai] ✓ Got downloadUrl: ${response.data.data.downloadUrl}`);
+    return response.data.data.downloadUrl;
+  }
+  if (response.data?.data?.url) {
+    console.log(`[kie.ai] ✓ Got url: ${response.data.data.url}`);
+    return response.data.data.url;
+  }
+  if (response.data?.data?.fileUrl) {
+    console.log(`[kie.ai] ✓ Got fileUrl: ${response.data.data.fileUrl}`);
+    return response.data.data.fileUrl;
+  }
   throw new Error(`Не удалось получить URL загруженного файла. Ответ: ${JSON.stringify(response.data)}`);
 }
 
@@ -77,19 +89,13 @@ async function analyzeWithGpt(imageBase64: string, mimeType: string, notes?: str
   const response = await openai.chat.completions.create({
     model: "gpt-4o",
     messages: [
-      {
-        role: "system",
-        content: systemPrompt,
-      },
+      { role: "system", content: systemPrompt },
       {
         role: "user",
         content: [
           {
             type: "image_url",
-            image_url: {
-              url: `data:${mimeType};base64,${imageBase64}`,
-              detail: "high",
-            },
+            image_url: { url: `data:${mimeType};base64,${imageBase64}`, detail: "high" },
           },
           {
             type: "text",
@@ -136,32 +142,31 @@ Important requirements:
     },
   };
 
-  console.log(`[kie.ai] Creating task with image URL: ${imageUrl.substring(0, 80)}...`);
+  console.log(`[kie.ai] ▶ Creating task model=${model} ratio=${aspectRatio} resolution=${resolution}`);
+  console.log(`[kie.ai]   imageUrl=${imageUrl.substring(0, 80)}...`);
 
   const response = await axios.post(
     `${KIE_BASE_URL}/jobs/createTask`,
     payload,
     {
-      headers: {
-        Authorization: `Bearer ${KIE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
+      headers: { Authorization: `Bearer ${KIE_API_KEY}`, "Content-Type": "application/json" },
       timeout: 30000,
     }
   );
 
   console.log(`[kie.ai] createTask response:`, JSON.stringify(response.data));
 
-  if (response.data?.data?.taskId) return response.data.data.taskId;
+  if (response.data?.data?.taskId) {
+    console.log(`[kie.ai] ✓ Task created taskId=${response.data.data.taskId}`);
+    return response.data.data.taskId;
+  }
   throw new Error(`Не удалось создать задачу в kie.ai. Ответ: ${JSON.stringify(response.data)}`);
 }
 
 async function getKieTaskResult(taskId: string): Promise<{ status: string; resultUrl?: string; error?: string }> {
   const response = await axios.get(`${KIE_BASE_URL}/jobs/recordInfo`, {
     params: { taskId },
-    headers: {
-      Authorization: `Bearer ${KIE_API_KEY}`,
-    },
+    headers: { Authorization: `Bearer ${KIE_API_KEY}` },
     timeout: 15000,
   });
 
@@ -169,13 +174,16 @@ async function getKieTaskResult(taskId: string): Promise<{ status: string; resul
   if (!data) throw new Error("Нет данных от kie.ai");
 
   const state = data.state?.toLowerCase();
+  console.log(`[kie.ai] ▶ Task ${taskId} state=${state}`);
 
   if (state === "success" || state === "completed") {
     const resultJson = data.resultJson ? JSON.parse(data.resultJson) : null;
     const urls = resultJson?.resultUrls || resultJson?.images || [];
     const resultUrl = urls[0] || null;
+    console.log(`[kie.ai] ✓ Task ${taskId} SUCCESS resultUrl=${resultUrl}`);
     return { status: "success", resultUrl };
   } else if (state === "failed" || state === "error") {
+    console.log(`[kie.ai] ✗ Task ${taskId} FAILED failMsg=${data.failMsg}`);
     return { status: "failed", error: data.failMsg || "Ошибка генерации" };
   } else {
     return { status: "processing" };
@@ -183,9 +191,11 @@ async function getKieTaskResult(taskId: string): Promise<{ status: string; resul
 }
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
+
   app.post("/api/generate", upload.single("image"), async (req: Request, res: Response) => {
     try {
       if (!req.file) {
+        console.log(`[generate] ✗ No image provided`);
         return res.status(400).json({ error: "Изображение не загружено" });
       }
 
@@ -200,6 +210,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const notes = (req.body?.notes as string) || "";
       const resolution = model === "nano-banana-2" ? "1K" : "2K";
 
+      console.log(`[generate] ▶ START file=${filename} size=${imageBuffer.length}b model=${model} ratio=${aspectRatio} notes="${notes.substring(0, 50)}${notes.length > 50 ? "..." : ""}"`);
+
       const generation = await storage.createGeneration({
         originalImageUrl: imageDataUrl,
         status: "analyzing",
@@ -208,44 +220,53 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         notes: notes || null,
       });
 
+      console.log(`[generate] ✓ Generation record created id=${generation.id}`);
+
       res.json({ id: generation.id, status: "analyzing" });
+      console.log(`[generate] ✓ Response sent to client, starting background task`);
 
       (async () => {
         try {
+          console.log(`[generate] ▶ GPT-4o analysis starting for id=${generation.id}...`);
           const analysis = await analyzeWithGpt(imageBase64, mimeType, notes);
+          console.log(`[generate] ✓ GPT analysis done title="${analysis.title}" designStyle="${analysis.designStyle}"`);
+
           await storage.updateGeneration(generation.id, {
             gptAnalysis: analysis,
             status: "uploading",
           });
+          console.log(`[generate] ✓ Status → uploading`);
 
           let imageUrl: string;
           try {
             imageUrl = await uploadImageToKie(imageBuffer, filename);
-            console.log(`[kie.ai] Image uploaded successfully: ${imageUrl}`);
+            console.log(`[generate] ✓ Image uploaded to kie.ai: ${imageUrl}`);
           } catch (uploadErr: any) {
             const axiosData = uploadErr?.response?.data;
-            console.error(`[kie.ai] Upload failed: ${uploadErr.message}`, axiosData ? JSON.stringify(axiosData) : "");
+            console.error(`[generate] ✗ kie.ai upload FAILED: ${uploadErr.message}`, axiosData ? JSON.stringify(axiosData) : "");
             throw new Error(`Ошибка загрузки изображения на kie.ai: ${uploadErr.message}${axiosData ? ` — ${JSON.stringify(axiosData)}` : ""}`);
           }
 
           await storage.updateGeneration(generation.id, { status: "generating" });
+          console.log(`[generate] ✓ Status → generating`);
 
           const taskId = await createKieTask(imageUrl, analysis.prompt, model, aspectRatio, resolution);
-          await storage.updateGeneration(generation.id, {
-            kieTaskId: taskId,
-            status: "generating",
-          });
+          await storage.updateGeneration(generation.id, { kieTaskId: taskId, status: "generating" });
+          console.log(`[generate] ✓ kie.ai task linked taskId=${taskId} id=${generation.id}`);
+
         } catch (err: any) {
           const axiosDetail = err?.response?.data ? ` [${JSON.stringify(err.response.data)}]` : "";
           const message = err.message || "Неизвестная ошибка";
-          console.error(`[generate] Background task error: ${message}${axiosDetail}`);
+          console.error(`[generate] ✗ BACKGROUND ERROR id=${generation.id}: ${message}${axiosDetail}`);
           await storage.updateGeneration(generation.id, {
             status: "error",
             errorMessage: message + axiosDetail,
           });
         }
       })();
+
     } catch (err: any) {
+      console.error(`[generate] ✗ FATAL ERROR: ${err.message}`);
       res.status(500).json({ error: err.message || "Ошибка сервера" });
     }
   });
@@ -253,31 +274,40 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.get("/api/generation/:id", async (req: Request, res: Response) => {
     try {
       const generation = await storage.getGeneration(req.params.id);
-      if (!generation) return res.status(404).json({ error: "Не найдено" });
+      if (!generation) {
+        console.log(`[poll] ✗ id=${req.params.id} NOT FOUND`);
+        return res.status(404).json({ error: "Не найдено" });
+      }
 
       if (generation.status === "generating" && generation.kieTaskId) {
+        console.log(`[poll] ▶ id=${generation.id} status=${generation.status} taskId=${generation.kieTaskId}`);
         try {
           const result = await getKieTaskResult(generation.kieTaskId);
           if (result.status === "success" && result.resultUrl) {
+            console.log(`[poll] ✓ id=${generation.id} DONE resultUrl=${result.resultUrl}`);
             const updated = await storage.updateGeneration(generation.id, {
               status: "done",
               resultImageUrl: result.resultUrl,
             });
             return res.json(updated);
           } else if (result.status === "failed") {
+            console.log(`[poll] ✗ id=${generation.id} FAILED: ${result.error}`);
             const updated = await storage.updateGeneration(generation.id, {
               status: "error",
               errorMessage: result.error || "Ошибка генерации",
             });
             return res.json(updated);
+          } else {
+            console.log(`[poll] … id=${generation.id} still processing`);
           }
         } catch (kieErr: any) {
-          console.error(`[poll] kie.ai status check failed for task ${generation.kieTaskId}:`, kieErr.message);
+          console.error(`[poll] ✗ kie.ai check FAILED for taskId=${generation.kieTaskId}: ${kieErr.message}`);
         }
       }
 
       return res.json(generation);
     } catch (err: any) {
+      console.error(`[poll] ✗ ERROR id=${req.params.id}: ${err.message}`);
       res.status(500).json({ error: err.message });
     }
   });
@@ -293,44 +323,57 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.post("/api/payment/create", async (req: Request, res: Response) => {
     try {
-      const { planId, planType } = req.body as { planId: string; planType: "single" | "package" | "subscription" };
+      const { planId, planType } = req.body as { planId: string; planType: string };
+      console.log(`[payment/create] ▶ START planId=${planId} planType=${planType}`);
 
-      let plan: { price: number; starsIncluded: number; name: string } | undefined;
-      if (planType === "single" || planType === "package") {
-        plan = (PRICING_PLANS as readonly any[]).find((p: any) => p.id === planId);
-      } else if (planType === "subscription") {
-        plan = (SUBSCRIPTION_PLANS as readonly any[]).find((p: any) => p.id === planId);
+      const plan = PLAN_DATA[planId];
+      if (!plan) {
+        console.log(`[payment/create] ✗ plan NOT FOUND planId=${planId}`);
+        return res.status(400).json({ error: "Тариф не найден" });
       }
-      if (!plan) return res.status(400).json({ error: "Тариф не найден" });
+      console.log(`[payment/create] ✓ plan found: ${plan.name} price=${plan.price} stars=${plan.starsIncluded}`);
 
-      const amount = getPrice(plan.price);
+      const amount = getTestPrice(plan.price);
       const label = `${planType}-${planId}-${Date.now()}`;
       const comment = `КардоМатик: "${plan.name}"`;
+      console.log(`[payment/create] ✓ amount=${amount}₽ (${TEST_MODE ? "TEST" : "REAL"}) label=${label}`);
 
       const wallet = process.env.VITE_YOOMONEY_WALLET || "";
+      console.log(`[payment/create] ✓ wallet=${wallet ? wallet.substring(0, 6) + "..." : "NOT SET"}`);
+
+      const host = req.get("host") || "localhost:5000";
+      const proto = req.headers["x-forwarded-proto"] || req.protocol;
+      const successURL = `${proto}://${host}/payment-success?label=${encodeURIComponent(label)}&stars=${plan.starsIncluded}`;
+      console.log(`[payment/create] ✓ successURL=${successURL}`);
+
       const params = new URLSearchParams({
         receiver: wallet,
         "quickpay-form": "button",
         sum: String(amount),
         label,
         comment,
-        successURL: `${req.protocol}://${req.get("host")}/payment-success?label=${encodeURIComponent(label)}&stars=${plan.starsIncluded}`,
+        successURL,
       });
       const url = `https://yoomoney.ru/quickpay/confirm.xml?${params.toString()}`;
 
       await storage.recordPayment({ label, starsToAdd: plan.starsIncluded, operationId: "", amount: String(amount) });
+      console.log(`[payment/create] ✓ payment recorded in storage`);
 
+      console.log(`[payment/create] ✓ DONE returning url`);
       return res.json({ url, label, stars: plan.starsIncluded });
+
     } catch (err: any) {
-      console.error("[payment/create] error:", err.response?.data || err.message);
-      res.status(500).json({ error: err.message });
+      console.error(`[payment/create] ✗ ERROR: ${err.message}`);
+      if (!res.headersSent) {
+        res.status(500).json({ error: err.message || "Внутренняя ошибка сервера" });
+      }
     }
   });
 
   app.post("/api/payment/notify", (req: Request, res: Response) => {
     try {
       const body = req.body as Record<string, string>;
-      console.log("[payment/notify] incoming:", JSON.stringify(body));
+      console.log(`[payment/notify] ▶ INCOMING notification_type=${body.notification_type} amount=${body.amount} label=${body.label} sender=${body.sender}`);
 
       if (YM_NOTIFY_SECRET) {
         const fields = [
@@ -346,48 +389,58 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         ].join("&");
         const expectedHash = crypto.createHash("sha1").update(fields).digest("hex");
         if (body.sha1_hash !== expectedHash) {
-          console.warn("[payment/notify] invalid signature");
+          console.warn(`[payment/notify] ✗ signature MISMATCH expected=${expectedHash} got=${body.sha1_hash}`);
           return res.status(403).send("Invalid signature");
         }
+        console.log(`[payment/notify] ✓ signature OK`);
+      } else {
+        console.log(`[payment/notify] ⚠ No notify secret set — skipping signature check`);
       }
 
       const label = body.label || "";
       const parts = label.split("-");
-      const planType = parts[0] as "single" | "package" | "subscription";
       const planId = parts[1];
+      const plan = PLAN_DATA[planId];
+      const starsToAdd = plan ? plan.starsIncluded : 0;
 
-      let starsToAdd = 0;
-      if (planType === "single" || planType === "package") {
-        const plan = (PRICING_PLANS as readonly any[]).find((p: any) => p.id === planId);
-        if (plan) starsToAdd = plan.starsIncluded;
-      } else if (planType === "subscription") {
-        const plan = (SUBSCRIPTION_PLANS as readonly any[]).find((p: any) => p.id === planId);
-        if (plan) starsToAdd = plan.starsIncluded;
+      console.log(`[payment/notify] ✓ parsed label=${label} planId=${planId} starsToAdd=${starsToAdd}`);
+
+      if (!starsToAdd) {
+        console.warn(`[payment/notify] ⚠ Unknown planId=${planId}, starsToAdd=0`);
       }
 
-      console.log(`[payment/notify] label=${label} planType=${planType} planId=${planId} starsToAdd=${starsToAdd}`);
-
       storage.recordPayment({ label, starsToAdd, operationId: body.operation_id, amount: body.amount });
+      storage.confirmPayment(label);
+      console.log(`[payment/notify] ✓ payment recorded & confirmed operationId=${body.operation_id}`);
 
       res.status(200).send("OK");
     } catch (err: any) {
-      console.error("[payment/notify] error:", err.message);
+      console.error(`[payment/notify] ✗ ERROR: ${err.message}`);
       res.status(500).send("Error");
     }
   });
 
   app.get("/api/payment/pending", async (req: Request, res: Response) => {
     const { label } = req.query as { label: string };
+    console.log(`[payment/pending] ▶ label=${label}`);
     const payment = await storage.getPaymentByLabel(label);
-    if (!payment) return res.json({ found: false });
+    if (!payment) {
+      console.log(`[payment/pending] ✗ not found`);
+      return res.json({ found: false });
+    }
+    console.log(`[payment/pending] ✓ found confirmed=${payment.confirmed} stars=${payment.starsToAdd}`);
     res.json({ found: true, stars: payment.starsToAdd, confirmed: payment.confirmed });
   });
 
   app.post("/api/payment/confirm", async (req: Request, res: Response) => {
     const { label } = req.body as { label: string };
-    if (!label) return res.status(400).json({ error: "label required" });
+    console.log(`[payment/confirm] ▶ label=${label}`);
+    if (!label) {
+      console.log(`[payment/confirm] ✗ label missing`);
+      return res.status(400).json({ error: "label required" });
+    }
     const payment = await storage.confirmPayment(label);
-    console.log(`[payment/confirm] label=${label} confirmed=${!!payment}`);
+    console.log(`[payment/confirm] ${payment ? "✓ confirmed" : "✗ not found in storage"}`);
     res.json({ ok: true });
   });
 
