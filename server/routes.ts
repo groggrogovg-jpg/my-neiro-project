@@ -101,7 +101,13 @@ async function analyzeWithGpt(imageBase64: string, mimeType: string): Promise<an
   return JSON.parse(cleaned);
 }
 
-async function createKieTask(imageUrl: string, prompt: string): Promise<string> {
+async function createKieTask(
+  imageUrl: string,
+  prompt: string,
+  model: string = "nano-banana-pro",
+  aspectRatio: string = "1:1",
+  resolution: string = "2K"
+): Promise<string> {
   const fullPrompt = `${prompt}
 
 Important requirements:
@@ -111,15 +117,15 @@ Important requirements:
 - Include decorative elements: badges, stars, icons
 - Make it visually striking and sales-focused
 - All text must be in Russian language
-- High quality, 2K resolution output`;
+- High quality output`;
 
   const payload = {
-    model: "nano-banana-pro",
+    model,
     input: {
       prompt: fullPrompt,
       image_input: [imageUrl],
-      aspect_ratio: "1:1",
-      resolution: "2K",
+      aspect_ratio: aspectRatio,
+      resolution,
       output_format: "png",
     },
   };
@@ -183,9 +189,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const imageBase64 = imageBuffer.toString("base64");
       const imageDataUrl = `data:${mimeType};base64,${imageBase64}`;
 
+      const model = (req.body?.model as string) || "nano-banana-pro";
+      const aspectRatio = (req.body?.aspectRatio as string) || "1:1";
+      const resolution = model === "nano-banana-2" ? "1K" : "2K";
+
       const generation = await storage.createGeneration({
         originalImageUrl: imageDataUrl,
         status: "analyzing",
+        model,
+        aspectRatio,
       });
 
       res.json({ id: generation.id, status: "analyzing" });
@@ -210,7 +222,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
           await storage.updateGeneration(generation.id, { status: "generating" });
 
-          const taskId = await createKieTask(imageUrl, analysis.prompt);
+          const taskId = await createKieTask(imageUrl, analysis.prompt, model, aspectRatio, resolution);
           await storage.updateGeneration(generation.id, {
             kieTaskId: taskId,
             status: "generating",

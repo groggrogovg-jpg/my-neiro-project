@@ -45,6 +45,8 @@ export class MemStorage implements IStorage {
       resultImageUrl: gen.resultImageUrl ?? null,
       status: gen.status ?? "pending",
       errorMessage: gen.errorMessage ?? null,
+      model: gen.model ?? "nano-banana-pro",
+      aspectRatio: gen.aspectRatio ?? "1:1",
       createdAt: new Date(),
     };
     this.generations.set(id, generation);
