@@ -104,15 +104,30 @@ export type AspectRatioId = (typeof ASPECT_RATIOS)[number]["id"];
 
 export const INITIAL_STARS = 10;
 
+export const TEST_MODE = true;
+export const TEST_PRICE_FACTOR = 0.01;
+
+export function getPrice(realPrice: number): number {
+  return TEST_MODE ? Math.max(1, Math.round(realPrice * TEST_PRICE_FACTOR)) : realPrice;
+}
+
+export function starsToGenerations(stars: number) {
+  return {
+    pro: Math.floor(stars / 7),
+    nano2: Math.floor(stars / 3),
+  };
+}
+
 export const PRICING_PLANS = [
   {
     id: "single",
     name: "Поштучно",
     subtitle: "Для новичков",
     price: 400,
+    cards: 1,
+    starsIncluded: 7,
     unit: "за карточку",
     features: ["1 карточка товара", "GPT-4o анализ", "2K качество", "Скачивание PNG"],
-    color: "border-border",
     popular: false,
   },
   {
@@ -120,9 +135,10 @@ export const PRICING_PLANS = [
     name: "Старт",
     subtitle: "10 карточек",
     price: 2500,
+    cards: 10,
+    starsIncluded: 70,
     unit: "250 ₽/шт",
     features: ["10 карточек товара", "GPT-4o анализ", "2K качество", "Скачивание PNG", "Экономия 37%"],
-    color: "border-primary",
     popular: true,
   },
   {
@@ -130,9 +146,10 @@ export const PRICING_PLANS = [
     name: "Опт",
     subtitle: "30 карточек",
     price: 6000,
+    cards: 30,
+    starsIncluded: 210,
     unit: "200 ₽/шт",
     features: ["30 карточек товара", "GPT-4o анализ", "2K качество", "Скачивание PNG", "Экономия 50%"],
-    color: "border-border",
     popular: false,
   },
   {
@@ -140,9 +157,10 @@ export const PRICING_PLANS = [
     name: "Бренд",
     subtitle: "50 карточек",
     price: 9000,
+    cards: 50,
+    starsIncluded: 360,
     unit: "180 ₽/шт",
     features: ["50 карточек товара", "GPT-4o анализ", "2K качество", "Скачивание PNG", "Дизайн под ключ", "Экономия 55%"],
-    color: "border-border",
     popular: false,
   },
 ] as const;
@@ -154,8 +172,10 @@ export const SUBSCRIPTION_PLANS = [
     price: 1500,
     unit: "мес",
     cards: 30,
+    starsIncluded: 210,
     perCard: 50,
     features: ["30 карточек/мес", "GPT-4o анализ", "2K качество", "50 ₽/шт"],
+    popular: false,
   },
   {
     id: "standard",
@@ -163,6 +183,7 @@ export const SUBSCRIPTION_PLANS = [
     price: 4000,
     unit: "мес",
     cards: 100,
+    starsIncluded: 700,
     perCard: 40,
     features: ["100 карточек/мес", "GPT-4o анализ", "2K качество", "40 ₽/шт", "Приоритет"],
     popular: true,
@@ -173,7 +194,9 @@ export const SUBSCRIPTION_PLANS = [
     price: 9000,
     unit: "мес",
     cards: 300,
+    starsIncluded: 2100,
     perCard: 30,
     features: ["до 300 карточек/мес", "GPT-4o анализ", "2K качество", "от 30 ₽/шт", "Приоритет генерации", "Персональная поддержка"],
+    popular: false,
   },
 ] as const;

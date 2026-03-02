@@ -17,7 +17,7 @@ import {
   ChevronLeft, ChevronRight, RulerIcon, AlignLeft, CreditCard,
 } from "lucide-react";
 import type { Generation } from "@shared/schema";
-import { MODELS, ASPECT_RATIOS, INITIAL_STARS, type ModelId, type AspectRatioId } from "@shared/schema";
+import { MODELS, ASPECT_RATIOS, INITIAL_STARS, starsToGenerations, type ModelId, type AspectRatioId } from "@shared/schema";
 
 const STARS_KEY = "kardo_stars";
 
@@ -588,19 +588,56 @@ function Step3({
 function StarBalance({ stars }: { stars: number }) {
   const isEmpty = stars === 0;
   const isLow = stars > 0 && stars <= 3;
+  const gens = starsToGenerations(stars);
+  const colorClass = isEmpty
+    ? "bg-destructive/10 border-destructive/30 text-destructive"
+    : isLow
+    ? "bg-yellow-500/10 border-yellow-500/30 text-yellow-600 dark:text-yellow-400"
+    : "bg-primary/10 border-primary/20 text-primary";
+
   return (
-    <div
-      data-testid="star-balance"
-      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-semibold border ${
-        isEmpty
-          ? "bg-destructive/10 border-destructive/30 text-destructive"
-          : isLow
-          ? "bg-yellow-500/10 border-yellow-500/30 text-yellow-600 dark:text-yellow-400"
-          : "bg-primary/10 border-primary/20 text-primary"
-      }`}
-    >
-      <Star className={`w-3.5 h-3.5 ${isEmpty || isLow ? "" : "fill-current"}`} />
-      <span>{stars}</span>
+    <div className="relative group">
+      <div
+        data-testid="star-balance"
+        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-semibold border cursor-default ${colorClass}`}
+      >
+        <Star className={`w-3.5 h-3.5 ${isEmpty || isLow ? "" : "fill-current"}`} />
+        <span>{stars} ⭐</span>
+      </div>
+      <div className="absolute right-0 top-full mt-2 z-50 opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity duration-150">
+        <div className="bg-popover border border-border rounded-xl shadow-lg px-4 py-3 w-52 space-y-2.5">
+          <p className="text-xs font-semibold text-foreground">Баланс звёзд</p>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">Осталось звёзд</span>
+              <span className="font-bold text-amber-500">{stars} ⭐</span>
+            </div>
+            <div className="h-px bg-border" />
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-primary" /> Pro (7⭐/кард)
+              </span>
+              <span className="font-semibold text-primary">{gens.pro} кард</span>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground flex items-center gap-1">
+                <Zap className="w-3 h-3" /> Nano2 (3⭐/кард)
+              </span>
+              <span className="font-semibold text-foreground">{gens.nano2} кард</span>
+            </div>
+          </div>
+          {isLow && (
+            <p className="text-xs text-yellow-600 dark:text-yellow-400 font-medium pt-0.5">
+              ⚠️ Звёзды заканчиваются — пополните на странице тарифов
+            </p>
+          )}
+          {isEmpty && (
+            <p className="text-xs text-destructive font-medium pt-0.5">
+              Нет звёзд — перейдите к тарифам
+            </p>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
