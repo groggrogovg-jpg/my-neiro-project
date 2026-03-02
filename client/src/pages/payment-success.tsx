@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "wouter";
-import { CheckCircle, Star, Sparkles, ArrowRight } from "lucide-react";
+import { Link } from "wouter";
+import { CheckCircle, Star, Sparkles, ArrowRight, Loader2, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 const STARS_KEY = "kardo_stars";
@@ -12,36 +12,54 @@ function getStars(): number {
 }
 
 export default function PaymentSuccess() {
-  const [location] = useLocation();
   const [starsAdded, setStarsAdded] = useState(0);
   const [alreadyCredited, setAlreadyCredited] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyFailed, setVerifyFailed] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const label = params.get("label") || "";
-    const stars = Number(params.get("stars") || "0");
+    const starsFromUrl = Number(params.get("stars") || "0");
 
-    if (!label || !stars) return;
+    if (!label) return;
 
     const creditedKey = `kardo_credited_${label}`;
     if (localStorage.getItem(creditedKey)) {
       setAlreadyCredited(true);
-      setStarsAdded(stars);
+      setStarsAdded(starsFromUrl);
       return;
     }
 
-    const current = getStars();
-    const newTotal = current + stars;
-    localStorage.setItem(STARS_KEY, String(newTotal));
-    localStorage.setItem(creditedKey, "1");
-    localStorage.removeItem("kardo_pending_payment");
-    setStarsAdded(stars);
+    const creditStars = (amount: number) => {
+      const current = getStars();
+      localStorage.setItem(STARS_KEY, String(current + amount));
+      localStorage.setItem(creditedKey, "1");
+      localStorage.removeItem("kardo_pending_payment");
+      setStarsAdded(amount);
+      fetch("/api/payment/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label }),
+      }).catch(() => {});
+    };
 
-    fetch("/api/payment/confirm", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ label }),
-    }).catch(() => {});
+    if (starsFromUrl > 0) {
+      creditStars(starsFromUrl);
+    } else {
+      setVerifying(true);
+      fetch(`/api/payment/verify?label=${encodeURIComponent(label)}`)
+        .then((r) => r.json())
+        .then((data) => {
+          if (data.paid && data.stars > 0) {
+            creditStars(data.stars);
+          } else {
+            setVerifyFailed(true);
+          }
+        })
+        .catch(() => setVerifyFailed(true))
+        .finally(() => setVerifying(false));
+    }
   }, []);
 
   return (
@@ -49,14 +67,28 @@ export default function PaymentSuccess() {
       <div className="max-w-md w-full text-center space-y-6">
         <div className="flex justify-center">
           <div className="w-20 h-20 rounded-full bg-green-500/10 border border-green-500/30 flex items-center justify-center">
-            <CheckCircle className="w-10 h-10 text-green-500" />
+            {verifying ? (
+              <Loader2 className="w-10 h-10 text-green-500 animate-spin" />
+            ) : verifyFailed ? (
+              <AlertCircle className="w-10 h-10 text-yellow-500" />
+            ) : (
+              <CheckCircle className="w-10 h-10 text-green-500" />
+            )}
           </div>
         </div>
 
         <div className="space-y-2">
-          <h1 className="text-2xl font-bold text-foreground">Оплата прошла успешно!</h1>
-          {alreadyCredited ? (
+          <h1 className="text-2xl font-bold text-foreground">
+            {verifying ? "Проверяем платёж..." : verifyFailed ? "Платёж на проверке" : "Оплата прошла успешно!"}
+          </h1>
+          {verifying ? (
+            <p className="text-muted-foreground">Запрашиваем подтверждение от ЮMoney...</p>
+          ) : alreadyCredited ? (
             <p className="text-muted-foreground">Звёзды уже были зачислены ранее.</p>
+          ) : verifyFailed ? (
+            <p className="text-muted-foreground">
+              Платёж получен, звёзды будут зачислены автоматически. Вернитесь на главную — они появятся в течение минуты.
+            </p>
           ) : (
             <p className="text-muted-foreground">
               Спасибо за покупку. Звёзды добавлены на ваш баланс.

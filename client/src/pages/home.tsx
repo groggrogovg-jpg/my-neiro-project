@@ -14,7 +14,7 @@ import GenerationCard from "@/components/generation-card";
 import ResultView from "@/components/result-view";
 import {
   Sparkles, History, ArrowRight, Zap, Target, Layers, Star,
-  ChevronLeft, ChevronRight, RulerIcon, AlignLeft, CreditCard,
+  ChevronLeft, ChevronRight, RulerIcon, AlignLeft, CreditCard, Loader2, RefreshCw,
 } from "lucide-react";
 import type { Generation } from "@shared/schema";
 import { MODELS, ASPECT_RATIOS, INITIAL_STARS, starsToGenerations, type ModelId, type AspectRatioId } from "@shared/schema";
@@ -55,6 +55,8 @@ export default function Home() {
   const [activeGenerationId, setActiveGenerationId] = useState<string | null>(null);
   const [stars, setStars] = useState<number>(getStars);
   const pendingStarCostRef = useRef<number>(0);
+  const [pendingPaymentLabel, setPendingPaymentLabel] = useState<string | null>(null);
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -69,22 +71,52 @@ export default function Home() {
     let parsed: { label: string; stars: number };
     try { parsed = JSON.parse(pending); } catch { return; }
     const { label, stars: starsToAdd } = parsed;
+    const creditedKey = `kardo_credited_${label}`;
+    if (localStorage.getItem(creditedKey)) {
+      localStorage.removeItem("kardo_pending_payment");
+      return;
+    }
+    setPendingPaymentLabel(label);
     let attempts = 0;
-    const maxAttempts = 20;
+    const maxAttempts = 24;
+
+    const creditStars = (amount: number) => {
+      const newStars = getStars() + amount;
+      updateStars(newStars);
+      localStorage.setItem(creditedKey, "1");
+      localStorage.removeItem("kardo_pending_payment");
+      setPendingPaymentLabel(null);
+      toast({
+        title: `+${amount} ⭐ зачислено!`,
+        description: "Звёзды добавлены на ваш баланс. Приятной работы!",
+      });
+    };
+
     const interval = setInterval(async () => {
       attempts++;
       try {
-        const res = await fetch(`/api/payment/pending?label=${encodeURIComponent(label)}`);
-        const data = await res.json();
-        if (data.found && data.confirmed) {
-          clearInterval(interval);
-          localStorage.removeItem("kardo_pending_payment");
-          const newStars = getStars() + starsToAdd;
-          updateStars(newStars);
-          toast({
-            title: `+${starsToAdd} ⭐ зачислено!`,
-            description: "Звёзды добавлены на ваш баланс. Приятной работы!",
-          });
+        const res = await fetch(`/api/payment/verify?label=${encodeURIComponent(label)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.paid) {
+            clearInterval(interval);
+            creditStars(data.stars || starsToAdd);
+            return;
+          }
+          if (data.tokenExpired) {
+            clearInterval(interval);
+            return;
+          }
+        } else {
+          const res2 = await fetch(`/api/payment/pending?label=${encodeURIComponent(label)}`);
+          if (res2.ok) {
+            const data2 = await res2.json();
+            if (data2.found && data2.confirmed) {
+              clearInterval(interval);
+              creditStars(data2.stars || starsToAdd);
+              return;
+            }
+          }
         }
       } catch {}
       if (attempts >= maxAttempts) clearInterval(interval);
@@ -268,6 +300,62 @@ export default function Home() {
           </div>
         </div>
       </header>
+
+      {pendingPaymentLabel && (
+        <div className="border-b border-amber-500/30 bg-amber-500/5">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
+              {verifyingPayment ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
+              )}
+              <span>Платёж в обработке — звёзды будут зачислены автоматически</span>
+            </div>
+            <button
+              className="flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline"
+              data-testid="button-verify-payment"
+              disabled={verifyingPayment}
+              onClick={async () => {
+                if (!pendingPaymentLabel) return;
+                setVerifyingPayment(true);
+                try {
+                  const res = await fetch(`/api/payment/verify?label=${encodeURIComponent(pendingPaymentLabel)}`);
+                  if (res.ok) {
+                    const data = await res.json();
+                    if (data.paid) {
+                      const pending = localStorage.getItem("kardo_pending_payment");
+                      let starsToAdd = data.stars;
+                      if (!starsToAdd && pending) {
+                        try { starsToAdd = JSON.parse(pending).stars; } catch {}
+                      }
+                      const creditedKey = `kardo_credited_${pendingPaymentLabel}`;
+                      updateStars(getStars() + starsToAdd);
+                      localStorage.setItem(creditedKey, "1");
+                      localStorage.removeItem("kardo_pending_payment");
+                      setPendingPaymentLabel(null);
+                      toast({ title: `+${starsToAdd} ⭐ зачислено!`, description: "Спасибо за покупку!" });
+                      return;
+                    }
+                    if (data.tokenExpired) {
+                      toast({ title: "Проверка недоступна", description: "Обратитесь к администратору сервиса.", variant: "destructive" });
+                      return;
+                    }
+                  }
+                  toast({ title: "Платёж ещё не подтверждён", description: "Попробуйте через несколько минут." });
+                } catch {
+                  toast({ title: "Ошибка проверки", description: "Попробуйте позже.", variant: "destructive" });
+                } finally {
+                  setVerifyingPayment(false);
+                }
+              }}
+            >
+              <RefreshCw className="w-3 h-3" />
+              Проверить сейчас
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

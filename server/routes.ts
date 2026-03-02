@@ -425,11 +425,59 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     console.log(`[payment/pending] ▶ label=${label}`);
     const payment = await storage.getPaymentByLabel(label);
     if (!payment) {
-      console.log(`[payment/pending] ✗ not found`);
+      console.log(`[payment/pending] ✗ not found in storage`);
       return res.json({ found: false });
     }
     console.log(`[payment/pending] ✓ found confirmed=${payment.confirmed} stars=${payment.starsToAdd}`);
     res.json({ found: true, stars: payment.starsToAdd, confirmed: payment.confirmed });
+  });
+
+  app.get("/api/payment/verify", async (req: Request, res: Response) => {
+    const { label } = req.query as { label: string };
+    const token = process.env.YOOMONEY_ACCESS_TOKEN;
+    console.log(`[payment/verify] ▶ label=${label} token=${token ? "set" : "NOT SET"}`);
+    if (!label) return res.status(400).json({ error: "label required" });
+    if (!token) {
+      console.warn(`[payment/verify] ✗ YOOMONEY_ACCESS_TOKEN not set`);
+      return res.status(503).json({ error: "Payment verification not configured" });
+    }
+    try {
+      const parts = label.split("-");
+      const planId = parts[1];
+      const plan = PLAN_DATA[planId];
+      const starsToAdd = plan ? plan.starsIncluded : 0;
+
+      const body = new URLSearchParams({ label, records: "10", type: "deposition" });
+      const ymRes = await axios.post("https://yoomoney.ru/api/operation-history", body.toString(), {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        timeout: 10000,
+      });
+      const operations = ymRes.data?.operations || [];
+      console.log(`[payment/verify] ✓ YooMoney returned ${operations.length} operations for label=${label}`);
+
+      const found = operations.find((op: any) => op.label === label && op.status === "success");
+      if (found) {
+        console.log(`[payment/verify] ✓ PAID operationId=${found.operation_id} amount=${found.amount} starsToAdd=${starsToAdd}`);
+        await storage.recordPayment({ label, starsToAdd, operationId: found.operation_id, amount: String(found.amount) });
+        await storage.confirmPayment(label);
+        return res.json({ paid: true, stars: starsToAdd, operationId: found.operation_id, amount: found.amount });
+      } else {
+        console.log(`[payment/verify] ✗ NOT PAID yet for label=${label}`);
+        return res.json({ paid: false, stars: starsToAdd });
+      }
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const detail = err?.response?.data ? JSON.stringify(err.response.data) : err.message;
+      console.error(`[payment/verify] ✗ ERROR status=${status}: ${detail}`);
+      if (status === 401 || status === 403) {
+        console.warn(`[payment/verify] ⚠ Token expired or invalid — payment cannot be verified via API`);
+        return res.json({ paid: false, tokenExpired: true });
+      }
+      return res.status(500).json({ error: "Ошибка проверки платежа: " + detail });
+    }
   });
 
   app.post("/api/payment/confirm", async (req: Request, res: Response) => {
