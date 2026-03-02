@@ -62,6 +62,35 @@ export default function Home() {
     setStars(Math.max(0, n));
   };
 
+  useEffect(() => {
+    const pending = localStorage.getItem("kardo_pending_payment");
+    if (!pending) return;
+    let parsed: { label: string; stars: number };
+    try { parsed = JSON.parse(pending); } catch { return; }
+    const { label, stars: starsToAdd } = parsed;
+    let attempts = 0;
+    const maxAttempts = 20;
+    const interval = setInterval(async () => {
+      attempts++;
+      try {
+        const res = await fetch(`/api/payment/pending?label=${encodeURIComponent(label)}`);
+        const data = await res.json();
+        if (data.found && data.confirmed) {
+          clearInterval(interval);
+          localStorage.removeItem("kardo_pending_payment");
+          const newStars = getStars() + starsToAdd;
+          updateStars(newStars);
+          toast({
+            title: `+${starsToAdd} ⭐ зачислено!`,
+            description: "Звёзды добавлены на ваш баланс. Приятной работы!",
+          });
+        }
+      } catch {}
+      if (attempts >= maxAttempts) clearInterval(interval);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
   const goToStep = (step: WizardStep) => {
     if (animating) return;
     setStepDirection(step > currentStep ? "forward" : "back");

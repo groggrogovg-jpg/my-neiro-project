@@ -1,0 +1,96 @@
+import { useEffect, useState } from "react";
+import { Link, useLocation } from "wouter";
+import { CheckCircle, Star, Sparkles, ArrowRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+const STARS_KEY = "kardo_stars";
+
+function getStars(): number {
+  const stored = localStorage.getItem(STARS_KEY);
+  if (stored && !isNaN(Number(stored))) return Number(stored);
+  return 0;
+}
+
+export default function PaymentSuccess() {
+  const [location] = useLocation();
+  const [starsAdded, setStarsAdded] = useState(0);
+  const [alreadyCredited, setAlreadyCredited] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const label = params.get("label") || "";
+    const stars = Number(params.get("stars") || "0");
+
+    if (!label || !stars) return;
+
+    const creditedKey = `kardo_credited_${label}`;
+    if (localStorage.getItem(creditedKey)) {
+      setAlreadyCredited(true);
+      setStarsAdded(stars);
+      return;
+    }
+
+    const current = getStars();
+    const newTotal = current + stars;
+    localStorage.setItem(STARS_KEY, String(newTotal));
+    localStorage.setItem(creditedKey, "1");
+    localStorage.removeItem("kardo_pending_payment");
+    setStarsAdded(stars);
+
+    fetch("/api/payment/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label }),
+    }).catch(() => {});
+  }, []);
+
+  return (
+    <div className="min-h-screen bg-background flex items-center justify-center px-4">
+      <div className="max-w-md w-full text-center space-y-6">
+        <div className="flex justify-center">
+          <div className="w-20 h-20 rounded-full bg-green-500/10 border border-green-500/30 flex items-center justify-center">
+            <CheckCircle className="w-10 h-10 text-green-500" />
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <h1 className="text-2xl font-bold text-foreground">Оплата прошла успешно!</h1>
+          {alreadyCredited ? (
+            <p className="text-muted-foreground">Звёзды уже были зачислены ранее.</p>
+          ) : (
+            <p className="text-muted-foreground">
+              Спасибо за покупку. Звёзды добавлены на ваш баланс.
+            </p>
+          )}
+        </div>
+
+        {starsAdded > 0 && (
+          <div className="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-6 space-y-2">
+            <div className="flex items-center justify-center gap-2">
+              <Star className="w-6 h-6 text-amber-500 fill-amber-500" />
+              <span className="text-3xl font-bold text-amber-600">+{starsAdded}</span>
+              <span className="text-lg text-amber-600 font-medium">звёзд</span>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Теперь на вашем счету{" "}
+              <span className="font-semibold text-foreground">{getStars()} ⭐</span>
+            </p>
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row gap-3 justify-center">
+          <Button asChild className="gap-2">
+            <Link href="/">
+              <Sparkles className="w-4 h-4" />
+              Создать карточку
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </Button>
+          <Button variant="outline" asChild>
+            <Link href="/pricing">Тарифы</Link>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

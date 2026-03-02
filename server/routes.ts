@@ -7,6 +7,12 @@ import axios from "axios";
 import fs from "fs";
 import path from "path";
 import FormData from "form-data";
+import crypto from "crypto";
+import { getPrice, PRICING_PLANS, SUBSCRIPTION_PLANS, TEST_MODE } from "../shared/schema";
+
+const YM_TOKEN = process.env.YOOMONEY_ACCESS_TOKEN || "";
+const YM_NOTIFY_SECRET = process.env.YOOMONEY_NOTIFICATION_SECRET || "";
+const YM_API = "https://yoomoney.ru/api";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -283,6 +289,106 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
+  });
+
+  app.post("/api/payment/create", async (req: Request, res: Response) => {
+    try {
+      const { planId, planType } = req.body as { planId: string; planType: "single" | "package" | "subscription" };
+
+      let plan: { price: number; starsIncluded: number; name: string } | undefined;
+      if (planType === "single" || planType === "package") {
+        plan = (PRICING_PLANS as readonly any[]).find((p: any) => p.id === planId);
+      } else if (planType === "subscription") {
+        plan = (SUBSCRIPTION_PLANS as readonly any[]).find((p: any) => p.id === planId);
+      }
+      if (!plan) return res.status(400).json({ error: "Тариф не найден" });
+
+      const amount = getPrice(plan.price);
+      const label = `${planType}-${planId}-${Date.now()}`;
+      const comment = `КардоМатик: "${plan.name}"`;
+
+      const wallet = process.env.VITE_YOOMONEY_WALLET || "";
+      const params = new URLSearchParams({
+        receiver: wallet,
+        "quickpay-form": "button",
+        sum: String(amount),
+        label,
+        comment,
+        successURL: `${req.protocol}://${req.get("host")}/payment-success?label=${encodeURIComponent(label)}&stars=${plan.starsIncluded}`,
+      });
+      const url = `https://yoomoney.ru/quickpay/confirm.xml?${params.toString()}`;
+
+      await storage.recordPayment({ label, starsToAdd: plan.starsIncluded, operationId: "", amount: String(amount) });
+
+      return res.json({ url, label, stars: plan.starsIncluded });
+    } catch (err: any) {
+      console.error("[payment/create] error:", err.response?.data || err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/payment/notify", (req: Request, res: Response) => {
+    try {
+      const body = req.body as Record<string, string>;
+      console.log("[payment/notify] incoming:", JSON.stringify(body));
+
+      if (YM_NOTIFY_SECRET) {
+        const fields = [
+          body.notification_type,
+          body.operation_id,
+          body.amount,
+          body.currency,
+          body.datetime,
+          body.sender,
+          body.codepro,
+          YM_NOTIFY_SECRET,
+          body.label,
+        ].join("&");
+        const expectedHash = crypto.createHash("sha1").update(fields).digest("hex");
+        if (body.sha1_hash !== expectedHash) {
+          console.warn("[payment/notify] invalid signature");
+          return res.status(403).send("Invalid signature");
+        }
+      }
+
+      const label = body.label || "";
+      const parts = label.split("-");
+      const planType = parts[0] as "single" | "package" | "subscription";
+      const planId = parts[1];
+
+      let starsToAdd = 0;
+      if (planType === "single" || planType === "package") {
+        const plan = (PRICING_PLANS as readonly any[]).find((p: any) => p.id === planId);
+        if (plan) starsToAdd = plan.starsIncluded;
+      } else if (planType === "subscription") {
+        const plan = (SUBSCRIPTION_PLANS as readonly any[]).find((p: any) => p.id === planId);
+        if (plan) starsToAdd = plan.starsIncluded;
+      }
+
+      console.log(`[payment/notify] label=${label} planType=${planType} planId=${planId} starsToAdd=${starsToAdd}`);
+
+      storage.recordPayment({ label, starsToAdd, operationId: body.operation_id, amount: body.amount });
+
+      res.status(200).send("OK");
+    } catch (err: any) {
+      console.error("[payment/notify] error:", err.message);
+      res.status(500).send("Error");
+    }
+  });
+
+  app.get("/api/payment/pending", async (req: Request, res: Response) => {
+    const { label } = req.query as { label: string };
+    const payment = await storage.getPaymentByLabel(label);
+    if (!payment) return res.json({ found: false });
+    res.json({ found: true, stars: payment.starsToAdd, confirmed: payment.confirmed });
+  });
+
+  app.post("/api/payment/confirm", async (req: Request, res: Response) => {
+    const { label } = req.body as { label: string };
+    if (!label) return res.status(400).json({ error: "label required" });
+    const payment = await storage.confirmPayment(label);
+    console.log(`[payment/confirm] label=${label} confirmed=${!!payment}`);
+    res.json({ ok: true });
   });
 
   return httpServer;

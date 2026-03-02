@@ -1,31 +1,18 @@
 import { useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { Sparkles, Check, ArrowLeft, Zap, Crown, Package, Star, FlaskConical } from "lucide-react";
+import { Sparkles, Check, ArrowLeft, Zap, Crown, Package, Star, FlaskConical, Loader2 } from "lucide-react";
 import { PRICING_PLANS, SUBSCRIPTION_PLANS, TEST_MODE, getPrice, starsToGenerations } from "@shared/schema";
+import { useToast } from "@/hooks/use-toast";
 
-const YM_WALLET = import.meta.env.VITE_YOOMONEY_WALLET || "";
-
-function ymUrl(amount: number, label: string, comment: string) {
-  if (!YM_WALLET) return null;
-  const params = new URLSearchParams({
-    receiver: YM_WALLET,
-    "quickpay-form": "button",
-    sum: String(amount),
-    label,
-    comment,
-  });
-  return `https://yoomoney.ru/quickpay/confirm.xml?${params.toString()}`;
-}
+type Tab = "single" | "packages" | "subscriptions";
 
 function formatPrice(price: number) {
   return getPrice(price).toLocaleString("ru");
 }
-
-type Tab = "single" | "packages" | "subscriptions";
 
 export default function Pricing() {
   const [tab, setTab] = useState<Tab>("packages");
@@ -100,12 +87,6 @@ export default function Pricing() {
         {tab === "single" && <SinglePricing />}
         {tab === "packages" && <PackagesPricing />}
         {tab === "subscriptions" && <SubscriptionsPricing />}
-
-        {!YM_WALLET && (
-          <div className="mt-8 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg text-center text-sm text-yellow-700 dark:text-yellow-400">
-            Для активации оплаты через ЮMoney добавьте переменную <code className="font-mono bg-yellow-500/20 px-1 rounded">VITE_YOOMONEY_WALLET</code>
-          </div>
-        )}
       </main>
     </div>
   );
@@ -163,22 +144,64 @@ function GenerationBadges({ stars }: { stars: number }) {
   );
 }
 
-function PayButton({ amount, label, comment }: { amount: number; label: string; comment: string }) {
-  const testAmount = getPrice(amount);
-  const url = ymUrl(testAmount, label, comment);
-  const displayPrice = `${testAmount.toLocaleString("ru")} ₽`;
-  if (!url) {
-    return (
-      <Button className="w-full" disabled data-testid={`pay-${label}`}>
-        Оплатить {displayPrice}
-      </Button>
-    );
+function PayButton({
+  planId,
+  planType,
+  price,
+  stars,
+  label,
+}: {
+  planId: string;
+  planType: "single" | "package" | "subscription";
+  price: number;
+  stars: number;
+  label: string;
+}) {
+  const [loading, setLoading] = useState(false);
+  const { toast } = useToast();
+  const displayPrice = `${formatPrice(price)} ₽`;
+
+  async function handlePay() {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/payment/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId, planType }),
+      });
+      const data = await res.json();
+      if (data.url) {
+        localStorage.setItem("kardo_pending_payment", JSON.stringify({ label: data.label, stars: data.stars }));
+        window.open(data.url, "_blank");
+        toast({
+          title: "Переход к оплате",
+          description: `После оплаты звёзды зачислятся автоматически. Сумма: ${displayPrice}`,
+        });
+      } else {
+        throw new Error(data.error || "Ошибка при создании платежа");
+      }
+    } catch (err: any) {
+      toast({ title: "Ошибка оплаты", description: err.message, variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
   }
+
   return (
-    <Button className="w-full" asChild data-testid={`pay-${label}`}>
-      <a href={url} target="_blank" rel="noopener noreferrer">
-        Оплатить через ЮMoney · {displayPrice}
-      </a>
+    <Button
+      className="w-full"
+      onClick={handlePay}
+      disabled={loading}
+      data-testid={`pay-${label}`}
+    >
+      {loading ? (
+        <>
+          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+          Создание платежа...
+        </>
+      ) : (
+        `Оплатить через ЮMoney · ${displayPrice}`
+      )}
     </Button>
   );
 }
@@ -215,7 +238,7 @@ function SinglePricing() {
               </li>
             ))}
           </ul>
-          <PayButton amount={plan.price} label="single-card" comment="КардоМатик: 1 карточка товара" />
+          <PayButton planId={plan.id} planType="single" price={plan.price} stars={plan.starsIncluded} label="single" />
         </div>
       </Card>
     </div>
@@ -259,11 +282,7 @@ function PackagesPricing() {
                 </li>
               ))}
             </ul>
-            <PayButton
-              amount={plan.price}
-              label={`package-${plan.id}`}
-              comment={`КардоМатик: пакет "${plan.name}" (${plan.cards} карточек)`}
-            />
+            <PayButton planId={plan.id} planType="package" price={plan.price} stars={plan.starsIncluded} label={`package-${plan.id}`} />
           </div>
         </Card>
       ))}
@@ -315,11 +334,7 @@ function SubscriptionsPricing() {
                   </li>
                 ))}
               </ul>
-              <PayButton
-                amount={plan.price}
-                label={`sub-${plan.id}`}
-                comment={`КардоМатик: подписка "${plan.name}" (${plan.cards} карточек/мес)`}
-              />
+              <PayButton planId={plan.id} planType="subscription" price={plan.price} stars={plan.starsIncluded} label={`sub-${plan.id}`} />
             </div>
           </Card>
         ))}

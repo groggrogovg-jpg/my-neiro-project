@@ -1,6 +1,15 @@
 import { type User, type InsertUser, type Generation, type InsertGeneration } from "@shared/schema";
 import { randomUUID } from "crypto";
 
+export interface PaymentRecord {
+  label: string;
+  starsToAdd: number;
+  operationId: string;
+  amount: string;
+  confirmed: boolean;
+  createdAt: Date;
+}
+
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
@@ -9,15 +18,20 @@ export interface IStorage {
   getGeneration(id: string): Promise<Generation | undefined>;
   updateGeneration(id: string, updates: Partial<Generation>): Promise<Generation | undefined>;
   listGenerations(): Promise<Generation[]>;
+  recordPayment(payment: Omit<PaymentRecord, "confirmed" | "createdAt">): Promise<PaymentRecord>;
+  getPaymentByLabel(label: string): Promise<PaymentRecord | undefined>;
+  confirmPayment(label: string): Promise<PaymentRecord | undefined>;
 }
 
 export class MemStorage implements IStorage {
   private users: Map<string, User>;
   private generations: Map<string, Generation>;
+  private payments: Map<string, PaymentRecord>;
 
   constructor() {
     this.users = new Map();
     this.generations = new Map();
+    this.payments = new Map();
   }
 
   async getUser(id: string): Promise<User | undefined> {
@@ -70,6 +84,24 @@ export class MemStorage implements IStorage {
     return Array.from(this.generations.values()).sort(
       (a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
     );
+  }
+
+  async recordPayment(payment: Omit<PaymentRecord, "confirmed" | "createdAt">): Promise<PaymentRecord> {
+    const record: PaymentRecord = { ...payment, confirmed: false, createdAt: new Date() };
+    this.payments.set(payment.label, record);
+    return record;
+  }
+
+  async getPaymentByLabel(label: string): Promise<PaymentRecord | undefined> {
+    return this.payments.get(label);
+  }
+
+  async confirmPayment(label: string): Promise<PaymentRecord | undefined> {
+    const record = this.payments.get(label);
+    if (!record) return undefined;
+    record.confirmed = true;
+    this.payments.set(label, record);
+    return record;
   }
 }
 
