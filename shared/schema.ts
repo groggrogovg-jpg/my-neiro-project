@@ -104,7 +104,7 @@ export type AspectRatioId = (typeof ASPECT_RATIOS)[number]["id"];
 
 export const INITIAL_STARS = 10;
 
-export const TEST_MODE = true;
+export const TEST_MODE = false;
 export const TEST_PRICE_FACTOR = 0.01;
 
 export function getPrice(realPrice: number): number {

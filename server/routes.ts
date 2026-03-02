@@ -9,7 +9,7 @@ import crypto from "crypto";
 
 const YM_NOTIFY_SECRET = process.env.YOOMONEY_NOTIFICATION_SECRET || "";
 
-const TEST_MODE = true;
+const TEST_MODE = false;
 function getTestPrice(realPrice: number): number {
   return TEST_MODE ? Math.max(1, Math.round(realPrice * 0.01)) : realPrice;
 }
