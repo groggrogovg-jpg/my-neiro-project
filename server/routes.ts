@@ -20,16 +20,21 @@ const upload = multer({
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 const KIE_API_KEY = process.env.KIE_AI_API_KEY;
 const KIE_BASE_URL = "https://api.kie.ai/api/v1";
+const KIE_UPLOAD_URL = "https://kieai.redpandaai.co/api/file-base64-upload";
 
 async function uploadImageToKie(buffer: Buffer, filename: string): Promise<string> {
   const base64 = buffer.toString("base64");
   const ext = path.extname(filename).replace(".", "") || "jpg";
   const mimeType = `image/${ext === "jpg" ? "jpeg" : ext}`;
+  const dataUrl = `data:${mimeType};base64,${base64}`;
+
+  console.log(`[kie.ai] Uploading image: ${filename} (${buffer.length} bytes)`);
 
   const response = await axios.post(
-    `${KIE_BASE_URL}/assets/upload/base64`,
+    KIE_UPLOAD_URL,
     {
-      file: `data:${mimeType};base64,${base64}`,
+      base64Data: dataUrl,
+      uploadPath: "images/product-cards",
       fileName: filename,
     },
     {
@@ -41,9 +46,12 @@ async function uploadImageToKie(buffer: Buffer, filename: string): Promise<strin
     }
   );
 
+  console.log(`[kie.ai] Upload response:`, JSON.stringify(response.data));
+
+  if (response.data?.data?.downloadUrl) return response.data.data.downloadUrl;
   if (response.data?.data?.url) return response.data.data.url;
   if (response.data?.data?.fileUrl) return response.data.data.fileUrl;
-  throw new Error("Не удалось получить URL загруженного файла");
+  throw new Error(`Не удалось получить URL загруженного файла. Ответ: ${JSON.stringify(response.data)}`);
 }
 
 async function analyzeWithGpt(imageBase64: string, mimeType: string): Promise<any> {
@@ -105,18 +113,22 @@ Important requirements:
 - All text must be in Russian language
 - High quality, 2K resolution output`;
 
+  const payload = {
+    model: "nano-banana-pro",
+    input: {
+      prompt: fullPrompt,
+      image_input: [imageUrl],
+      aspect_ratio: "1:1",
+      resolution: "2K",
+      output_format: "png",
+    },
+  };
+
+  console.log(`[kie.ai] Creating task with image URL: ${imageUrl.substring(0, 80)}...`);
+
   const response = await axios.post(
     `${KIE_BASE_URL}/jobs/createTask`,
-    {
-      model: "nano-banana-pro",
-      input: {
-        prompt: fullPrompt,
-        image_input: [imageUrl],
-        aspect_ratio: "1:1",
-        resolution: "2K",
-        output_format: "png",
-      },
-    },
+    payload,
     {
       headers: {
         Authorization: `Bearer ${KIE_API_KEY}`,
@@ -126,8 +138,10 @@ Important requirements:
     }
   );
 
+  console.log(`[kie.ai] createTask response:`, JSON.stringify(response.data));
+
   if (response.data?.data?.taskId) return response.data.data.taskId;
-  throw new Error("Не удалось создать задачу в kie.ai");
+  throw new Error(`Не удалось создать задачу в kie.ai. Ответ: ${JSON.stringify(response.data)}`);
 }
 
 async function getKieTaskResult(taskId: string): Promise<{ status: string; resultUrl?: string; error?: string }> {
@@ -187,8 +201,11 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           let imageUrl: string;
           try {
             imageUrl = await uploadImageToKie(imageBuffer, filename);
-          } catch (uploadErr) {
-            imageUrl = imageDataUrl;
+            console.log(`[kie.ai] Image uploaded successfully: ${imageUrl}`);
+          } catch (uploadErr: any) {
+            const axiosData = uploadErr?.response?.data;
+            console.error(`[kie.ai] Upload failed: ${uploadErr.message}`, axiosData ? JSON.stringify(axiosData) : "");
+            throw new Error(`Ошибка загрузки изображения на kie.ai: ${uploadErr.message}${axiosData ? ` — ${JSON.stringify(axiosData)}` : ""}`);
           }
 
           await storage.updateGeneration(generation.id, { status: "generating" });
@@ -199,9 +216,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
             status: "generating",
           });
         } catch (err: any) {
+          const axiosDetail = err?.response?.data ? ` [${JSON.stringify(err.response.data)}]` : "";
+          const message = err.message || "Неизвестная ошибка";
+          console.error(`[generate] Background task error: ${message}${axiosDetail}`);
           await storage.updateGeneration(generation.id, {
             status: "error",
-            errorMessage: err.message || "Неизвестная ошибка",
+            errorMessage: message + axiosDetail,
           });
         }
       })();
