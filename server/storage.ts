@@ -1,20 +1,23 @@
-import { type User, type InsertUser } from "@shared/schema";
+import { type User, type InsertUser, type Generation, type InsertGeneration } from "@shared/schema";
 import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
+  createGeneration(gen: Omit<InsertGeneration, "id">): Promise<Generation>;
+  getGeneration(id: string): Promise<Generation | undefined>;
+  updateGeneration(id: string, updates: Partial<Generation>): Promise<Generation | undefined>;
+  listGenerations(): Promise<Generation[]>;
 }
 
 export class MemStorage implements IStorage {
   private users: Map<string, User>;
+  private generations: Map<string, Generation>;
 
   constructor() {
     this.users = new Map();
+    this.generations = new Map();
   }
 
   async getUser(id: string): Promise<User | undefined> {
@@ -22,9 +25,7 @@ export class MemStorage implements IStorage {
   }
 
   async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+    return Array.from(this.users.values()).find((user) => user.username === username);
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
@@ -32,6 +33,40 @@ export class MemStorage implements IStorage {
     const user: User = { ...insertUser, id };
     this.users.set(id, user);
     return user;
+  }
+
+  async createGeneration(gen: Omit<InsertGeneration, "id">): Promise<Generation> {
+    const id = randomUUID();
+    const generation: Generation = {
+      id,
+      originalImageUrl: gen.originalImageUrl,
+      gptAnalysis: gen.gptAnalysis ?? null,
+      kieTaskId: gen.kieTaskId ?? null,
+      resultImageUrl: gen.resultImageUrl ?? null,
+      status: gen.status ?? "pending",
+      errorMessage: gen.errorMessage ?? null,
+      createdAt: new Date(),
+    };
+    this.generations.set(id, generation);
+    return generation;
+  }
+
+  async getGeneration(id: string): Promise<Generation | undefined> {
+    return this.generations.get(id);
+  }
+
+  async updateGeneration(id: string, updates: Partial<Generation>): Promise<Generation | undefined> {
+    const existing = this.generations.get(id);
+    if (!existing) return undefined;
+    const updated = { ...existing, ...updates };
+    this.generations.set(id, updated);
+    return updated;
+  }
+
+  async listGenerations(): Promise<Generation[]> {
+    return Array.from(this.generations.values()).sort(
+      (a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
+    );
   }
 }
 
