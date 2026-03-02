@@ -54,6 +54,7 @@ export default function Home() {
 
   const [activeGenerationId, setActiveGenerationId] = useState<string | null>(null);
   const [stars, setStars] = useState<number>(getStars);
+  const pendingStarCostRef = useRef<number>(0);
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -138,6 +139,22 @@ export default function Home() {
     }
   }, [generations, activeGenerationId]);
 
+  useEffect(() => {
+    if (!polledGeneration) return;
+    if (polledGeneration.status === "done" && pendingStarCostRef.current > 0) {
+      updateStars(getStars() - pendingStarCostRef.current);
+      pendingStarCostRef.current = 0;
+    }
+    if (polledGeneration.status === "error" && pendingStarCostRef.current > 0) {
+      pendingStarCostRef.current = 0;
+      toast({
+        title: "Ошибка генерации",
+        description: polledGeneration.errorMessage || "Не удалось создать карточку. Звёзды не списаны.",
+        variant: "destructive",
+      });
+    }
+  }, [polledGeneration?.status]);
+
   const currentModel = MODELS.find((m) => m.id === selectedModel)!;
   const canGenerate = stars >= currentModel.stars;
 
@@ -166,18 +183,20 @@ export default function Home() {
         body: formData,
       });
       if (!response.ok) {
-        const err = await response.json();
-        throw new Error(err.error || "Ошибка");
+        const text = await response.text();
+        let msg = "Ошибка";
+        try { msg = JSON.parse(text)?.error || msg; } catch {}
+        throw new Error(msg);
       }
       return response.json();
     },
     onSuccess: (data) => {
-      updateStars(stars - currentModel.stars);
+      pendingStarCostRef.current = currentModel.stars;
       setActiveGenerationId(data.id);
       queryClient.invalidateQueries({ queryKey: ["/api/generations"] });
     },
     onError: (err: Error) => {
-      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+      toast({ title: "Ошибка запуска", description: err.message, variant: "destructive" });
     },
   });
 
