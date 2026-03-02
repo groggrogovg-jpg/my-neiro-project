@@ -54,7 +54,7 @@ async function uploadImageToKie(buffer: Buffer, filename: string): Promise<strin
   throw new Error(`Не удалось получить URL загруженного файла. Ответ: ${JSON.stringify(response.data)}`);
 }
 
-async function analyzeWithGpt(imageBase64: string, mimeType: string): Promise<any> {
+async function analyzeWithGpt(imageBase64: string, mimeType: string, notes?: string): Promise<any> {
   const systemPrompt = `Ты — топ-маркетолог мирового уровня и эксперт по созданию карточек товаров для маркетплейсов. 
 Твоя задача: проанализировать фото товара и создать мощное продающее описание, а также написать детальный промпт для нейросети, которая создаст профессиональную карточку товара.
 
@@ -87,7 +87,7 @@ async function analyzeWithGpt(imageBase64: string, mimeType: string): Promise<an
           },
           {
             type: "text",
-            text: "Проанализируй этот товар и создай продающую карточку. Верни только JSON без пояснений.",
+            text: `Проанализируй этот товар и создай продающую карточку. Верни только JSON без пояснений.${notes ? `\n\nДополнительная информация от продавца: ${notes}` : ""}`,
           },
         ],
       },
@@ -191,6 +191,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
       const model = (req.body?.model as string) || "nano-banana-pro";
       const aspectRatio = (req.body?.aspectRatio as string) || "1:1";
+      const notes = (req.body?.notes as string) || "";
       const resolution = model === "nano-banana-2" ? "1K" : "2K";
 
       const generation = await storage.createGeneration({
@@ -198,13 +199,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         status: "analyzing",
         model,
         aspectRatio,
+        notes: notes || null,
       });
 
       res.json({ id: generation.id, status: "analyzing" });
 
       (async () => {
         try {
-          const analysis = await analyzeWithGpt(imageBase64, mimeType);
+          const analysis = await analyzeWithGpt(imageBase64, mimeType, notes);
           await storage.updateGeneration(generation.id, {
             gptAnalysis: analysis,
             status: "uploading",

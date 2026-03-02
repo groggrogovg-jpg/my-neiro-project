@@ -14,6 +14,7 @@ import {
   Target,
   Copy,
   Check,
+  ExternalLink,
 } from "lucide-react";
 
 interface ResultViewProps {
@@ -45,12 +46,28 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
   return (
     <div className="space-y-5">
       <Card className="overflow-hidden">
-        <div className="p-4 border-b border-card-border flex items-center justify-between gap-3">
+        <div className="p-4 border-b border-border flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />
             <span className="text-sm font-semibold text-foreground">Карточка готова!</span>
+            {generation.model && (
+              <Badge variant="secondary" className="text-xs hidden sm:inline-flex">
+                <Sparkles className="w-2.5 h-2.5 mr-1" />
+                {generation.model === "nano-banana-pro" ? "Nano Banana Pro" : "Nano Banana 2"}
+                {generation.aspectRatio && ` · ${generation.aspectRatio}`}
+              </Badge>
+            )}
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => window.open(generation.resultImageUrl!, "_blank")}
+              data-testid="button-open"
+            >
+              <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
+              Открыть
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -71,42 +88,20 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-0">
-          <div className="p-4 border-r border-card-border">
-            <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide mb-2">Оригинал</p>
-            <div className="rounded-md overflow-hidden bg-muted aspect-square flex items-center justify-center">
-              {generation.originalImageUrl && (
-                <img
-                  src={generation.originalImageUrl}
-                  alt="Оригинальное фото"
-                  className="w-full h-full object-contain"
-                  data-testid="img-original"
-                />
-              )}
-            </div>
-          </div>
-          <div className="p-4">
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Результат</p>
-              <Badge variant="secondary" className="text-xs">
-                <Sparkles className="w-2.5 h-2.5 mr-1" />
-                ИИ-дизайн
-              </Badge>
-            </div>
-            <div className="rounded-md overflow-hidden bg-muted aspect-square flex items-center justify-center">
-              {generation.resultImageUrl ? (
-                <img
-                  src={generation.resultImageUrl}
-                  alt="Готовая карточка товара"
-                  className="w-full h-full object-contain"
-                  data-testid="img-result"
-                />
-              ) : (
-                <div className="text-center text-muted-foreground text-sm p-4">
-                  Изображение загружается...
-                </div>
-              )}
-            </div>
+        <div className="p-4">
+          <div className="rounded-lg overflow-hidden bg-muted flex items-center justify-center" style={{ minHeight: 320 }}>
+            {generation.resultImageUrl ? (
+              <img
+                src={generation.resultImageUrl}
+                alt="Готовая карточка товара"
+                className="w-full h-full object-contain max-h-[520px]"
+                data-testid="img-result"
+              />
+            ) : (
+              <div className="text-center text-muted-foreground text-sm p-8">
+                Изображение загружается...
+              </div>
+            )}
           </div>
         </div>
       </Card>
@@ -123,7 +118,7 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
               <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Название</p>
               <button
                 onClick={() => copyToClipboard(analysis.title, "title")}
-                className="flex items-center gap-1 text-xs text-muted-foreground hover-elevate px-1.5 py-0.5 rounded-sm"
+                className="flex items-center gap-1 text-xs text-muted-foreground px-1.5 py-0.5 rounded-sm hover:bg-muted transition-colors"
                 data-testid="button-copy-title"
               >
                 {copiedField === "title" ? <Check className="w-3 h-3 text-green-500" /> : <Copy className="w-3 h-3" />}
@@ -139,7 +134,7 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
               <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Описание</p>
               <button
                 onClick={() => copyToClipboard(analysis.description, "desc")}
-                className="flex items-center gap-1 text-xs text-muted-foreground hover-elevate px-1.5 py-0.5 rounded-sm"
+                className="flex items-center gap-1 text-xs text-muted-foreground px-1.5 py-0.5 rounded-sm hover:bg-muted transition-colors"
                 data-testid="button-copy-desc"
               >
                 {copiedField === "desc" ? <Check className="w-3 h-3 text-green-500" /> : <Copy className="w-3 h-3" />}
@@ -155,7 +150,7 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
             <div className="space-y-2">
               {analysis.benefits?.map((benefit, i) => (
                 <div key={i} className="flex items-start gap-2">
-                  <Star className="w-3.5 h-3.5 text-primary flex-shrink-0 mt-0.5" />
+                  <Star className="w-3.5 h-3.5 text-primary flex-shrink-0 mt-0.5 fill-current" />
                   <p className="text-sm text-foreground" data-testid={`text-benefit-${i}`}>{benefit}</p>
                 </div>
               ))}
