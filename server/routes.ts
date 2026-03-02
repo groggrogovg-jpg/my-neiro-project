@@ -251,7 +251,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
             });
             return res.json(updated);
           }
-        } catch (_e) {}
+        } catch (kieErr: any) {
+          console.error(`[poll] kie.ai status check failed for task ${generation.kieTaskId}:`, kieErr.message);
+        }
       }
 
       return res.json(generation);

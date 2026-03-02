@@ -1,6 +1,5 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -21,12 +20,42 @@ export default function Home() {
 
   const { data: generations = [] } = useQuery<Generation[]>({
     queryKey: ["/api/generations"],
-    refetchInterval: activeGenerationId ? 3000 : false,
+    refetchInterval: 5000,
+  });
+
+  const { data: polledGeneration } = useQuery<Generation>({
+    queryKey: ["/api/generation", activeGenerationId],
+    enabled: !!activeGenerationId,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data) return 3000;
+      return data.status === "done" || data.status === "error" ? false : 3000;
+    },
+    queryFn: async () => {
+      const res = await fetch(`/api/generation/${activeGenerationId}`);
+      if (!res.ok) throw new Error("Ошибка загрузки");
+      const data = await res.json();
+      if (data.status === "done" || data.status === "error") {
+        queryClient.invalidateQueries({ queryKey: ["/api/generations"] });
+      }
+      return data;
+    },
   });
 
   const activeGeneration = activeGenerationId
-    ? generations.find((g) => g.id === activeGenerationId) ?? null
+    ? (polledGeneration ?? generations.find((g) => g.id === activeGenerationId) ?? null)
     : null;
+
+  useEffect(() => {
+    if (!activeGenerationId && generations.length > 0) {
+      const inProgress = generations.find(
+        (g) => g.status === "generating" || g.status === "analyzing" || g.status === "uploading"
+      );
+      if (inProgress) {
+        setActiveGenerationId(inProgress.id);
+      }
+    }
+  }, [generations, activeGenerationId]);
 
   const generateMutation = useMutation({
     mutationFn: async (file: File) => {
