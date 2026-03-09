@@ -289,6 +289,19 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         return res.status(404).json({ error: "Не найдено" });
       }
 
+      if (generation.status === "done" && generation.backgroundTaskId && !generation.backgroundImageUrl) {
+        try {
+          const bgResult = await getKieTaskResult(generation.backgroundTaskId);
+          if (bgResult && bgResult.status === "success" && bgResult.resultUrl) {
+            console.log(`[poll] ✓ id=${generation.id} BACKGROUND DONE (late) bgUrl=${bgResult.resultUrl}`);
+            const updated = await storage.updateGeneration(generation.id, { backgroundImageUrl: bgResult.resultUrl });
+            return res.json(updated);
+          }
+        } catch (bgErr: any) {
+          console.error(`[poll] ✗ bg check FAILED: ${bgErr.message}`);
+        }
+      }
+
       if (generation.status === "generating" && generation.kieTaskId) {
         console.log(`[poll] ▶ id=${generation.id} status=${generation.status} taskId=${generation.kieTaskId} bgTaskId=${generation.backgroundTaskId}`);
         try {
@@ -332,6 +345,20 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     } catch (err: any) {
       console.error(`[poll] ✗ ERROR id=${req.params.id}: ${err.message}`);
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/proxy-image", async (req: Request, res: Response) => {
+    const url = req.query.url as string;
+    if (!url) return res.status(400).json({ error: "url required" });
+    try {
+      const response = await axios.get(url, { responseType: "arraybuffer", timeout: 15000 });
+      const contentType = response.headers["content-type"] || "image/png";
+      res.set("Content-Type", contentType);
+      res.set("Cache-Control", "public, max-age=86400");
+      res.send(Buffer.from(response.data));
+    } catch (err: any) {
+      res.status(502).json({ error: "Failed to fetch image" });
     }
   });
 

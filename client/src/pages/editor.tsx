@@ -40,12 +40,17 @@ interface CanvasElement {
   width?: number;
 }
 
+function proxyUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  if (url.startsWith("data:")) return url;
+  return `/api/proxy-image?url=${encodeURIComponent(url)}`;
+}
+
 function useKonvaImage(src: string | null | undefined) {
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   useEffect(() => {
     if (!src) { setImg(null); return; }
     const el = new window.Image();
-    el.crossOrigin = "anonymous";
     el.onload = () => setImg(el);
     el.onerror = () => setImg(null);
     el.src = src;
@@ -95,6 +100,11 @@ export default function Editor() {
     queryKey: ["/api/generation", id],
     queryFn: () => fetch(`/api/generation/${id}`).then(r => r.json()),
     enabled: !!id,
+    refetchInterval: (query) => {
+      const g = query.state.data as Generation | undefined;
+      if (g && g.status === "done" && g.backgroundTaskId && !g.backgroundImageUrl) return 3000;
+      return false;
+    },
   });
 
   const analysis = generation?.gptAnalysis as GptAnalysis | null;
@@ -107,8 +117,8 @@ export default function Editor() {
   const transformerRef = useRef<Konva.Transformer>(null);
   const selectedRef = useRef<Konva.Node | null>(null);
 
-  const bgImg = useKonvaImage(generation?.backgroundImageUrl);
-  const cardImg = useKonvaImage(generation?.resultImageUrl);
+  const bgImg = useKonvaImage(proxyUrl(generation?.backgroundImageUrl));
+  const cardImg = useKonvaImage(proxyUrl(generation?.resultImageUrl));
   const { result: removedBgSrc, loading: removingBg } = useRemovedBgImage(
     generation?.originalImageUrl?.startsWith("data:") ? generation.originalImageUrl : null
   );
@@ -259,30 +269,39 @@ export default function Editor() {
     );
   }
 
+  const bgPanelLoading = !!(generation.backgroundTaskId && !generation.backgroundImageUrl);
   const panels = [
     {
       label: "Фон",
       icon: <ImageIcon className="w-3.5 h-3.5" />,
       src: generation.backgroundImageUrl,
-      loading: !generation.backgroundImageUrl,
+      loading: bgPanelLoading,
+      loadingLabel: "Генерируем фон...",
+      unavailable: !generation.backgroundTaskId && !generation.backgroundImageUrl,
     },
     {
       label: "Товар без фона",
       icon: <Layers className="w-3.5 h-3.5" />,
       src: removedBgSrc,
       loading: removingBg,
+      loadingLabel: "Удаляем фон (~30 сек)...",
+      unavailable: false,
     },
     {
       label: "Текстовый слой",
       icon: <Type className="w-3.5 h-3.5" />,
       src: textLayerSnapshot,
       loading: elements.length === 0,
+      loadingLabel: "Загрузка...",
+      unavailable: false,
     },
     {
       label: "Финальная карточка",
       icon: <CheckCircle2 className="w-3.5 h-3.5" />,
       src: generation.resultImageUrl,
       loading: !generation.resultImageUrl,
+      loadingLabel: "Загрузка...",
+      unavailable: false,
     },
   ];
 
@@ -345,7 +364,7 @@ export default function Editor() {
                 {panel.loading ? (
                   <div className="flex flex-col items-center gap-1.5 text-muted-foreground">
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    <span className="text-xs">Загрузка...</span>
+                    <span className="text-xs text-center px-2">{panel.loadingLabel}</span>
                   </div>
                 ) : panel.src ? (
                   <img
@@ -353,6 +372,11 @@ export default function Editor() {
                     alt={panel.label}
                     className="w-full h-full object-contain"
                   />
+                ) : panel.unavailable ? (
+                  <div className="flex flex-col items-center gap-1.5 text-muted-foreground">
+                    <ImageIcon className="w-5 h-5 opacity-40" />
+                    <span className="text-xs">Нет изображения</span>
+                  </div>
                 ) : (
                   <div className="flex flex-col items-center gap-1.5 text-muted-foreground">
                     <ImageIcon className="w-5 h-5 opacity-40" />
