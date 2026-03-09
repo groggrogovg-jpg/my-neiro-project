@@ -250,9 +250,18 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           await storage.updateGeneration(generation.id, { status: "generating" });
           console.log(`[generate] ✓ Status → generating`);
 
-          const taskId = await createKieTask(imageUrl, analysis.prompt, model, aspectRatio, resolution);
-          await storage.updateGeneration(generation.id, { kieTaskId: taskId, status: "generating" });
-          console.log(`[generate] ✓ kie.ai task linked taskId=${taskId} id=${generation.id}`);
+          const [taskId, backgroundTaskId] = await Promise.all([
+            createKieTask(imageUrl, analysis.prompt, model, aspectRatio, resolution),
+            createKieTask(
+              imageUrl,
+              `Professional clean background only. ${analysis.designStyle} style. Smooth gradient background, absolutely no product, no person, no text, no overlays, no logos. Studio lighting, soft shadows. Perfect for placing a product on top. High quality.`,
+              model,
+              aspectRatio,
+              resolution
+            ),
+          ]);
+          await storage.updateGeneration(generation.id, { kieTaskId: taskId, backgroundTaskId, status: "generating" });
+          console.log(`[generate] ✓ kie.ai tasks linked taskId=${taskId} backgroundTaskId=${backgroundTaskId} id=${generation.id}`);
 
         } catch (err: any) {
           const axiosDetail = err?.response?.data ? ` [${JSON.stringify(err.response.data)}]` : "";
@@ -273,32 +282,46 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.get("/api/generation/:id", async (req: Request, res: Response) => {
     try {
-      const generation = await storage.getGeneration(req.params.id);
+      const generationId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const generation = await storage.getGeneration(generationId);
       if (!generation) {
         console.log(`[poll] ✗ id=${req.params.id} NOT FOUND`);
         return res.status(404).json({ error: "Не найдено" });
       }
 
       if (generation.status === "generating" && generation.kieTaskId) {
-        console.log(`[poll] ▶ id=${generation.id} status=${generation.status} taskId=${generation.kieTaskId}`);
+        console.log(`[poll] ▶ id=${generation.id} status=${generation.status} taskId=${generation.kieTaskId} bgTaskId=${generation.backgroundTaskId}`);
         try {
-          const result = await getKieTaskResult(generation.kieTaskId);
+          const checks: Promise<any>[] = [getKieTaskResult(generation.kieTaskId)];
+          if (generation.backgroundTaskId && !generation.backgroundImageUrl) {
+            checks.push(getKieTaskResult(generation.backgroundTaskId));
+          }
+          const [result, bgResult] = await Promise.all(checks);
+
+          const updates: Partial<typeof generation> = {};
+
+          if (bgResult && bgResult.status === "success" && bgResult.resultUrl) {
+            console.log(`[poll] ✓ id=${generation.id} BACKGROUND DONE bgUrl=${bgResult.resultUrl}`);
+            updates.backgroundImageUrl = bgResult.resultUrl;
+          }
+
           if (result.status === "success" && result.resultUrl) {
-            console.log(`[poll] ✓ id=${generation.id} DONE resultUrl=${result.resultUrl}`);
-            const updated = await storage.updateGeneration(generation.id, {
-              status: "done",
-              resultImageUrl: result.resultUrl,
-            });
+            console.log(`[poll] ✓ id=${generation.id} CARD DONE resultUrl=${result.resultUrl}`);
+            updates.status = "done";
+            updates.resultImageUrl = result.resultUrl;
+            const updated = await storage.updateGeneration(generation.id, updates);
             return res.json(updated);
           } else if (result.status === "failed") {
             console.log(`[poll] ✗ id=${generation.id} FAILED: ${result.error}`);
-            const updated = await storage.updateGeneration(generation.id, {
-              status: "error",
-              errorMessage: result.error || "Ошибка генерации",
-            });
+            updates.status = "error";
+            updates.errorMessage = result.error || "Ошибка генерации";
+            const updated = await storage.updateGeneration(generation.id, updates);
             return res.json(updated);
           } else {
             console.log(`[poll] … id=${generation.id} still processing`);
+            if (Object.keys(updates).length > 0) {
+              await storage.updateGeneration(generation.id, updates);
+            }
           }
         } catch (kieErr: any) {
           console.error(`[poll] ✗ kie.ai check FAILED for taskId=${generation.kieTaskId}: ${kieErr.message}`);

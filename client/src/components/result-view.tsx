@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,7 @@ import {
   Copy,
   Check,
   ExternalLink,
+  Pencil,
 } from "lucide-react";
 
 interface ResultViewProps {
@@ -24,6 +26,7 @@ interface ResultViewProps {
 
 export default function ResultView({ generation, onNewGeneration }: ResultViewProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [, navigate] = useLocation();
   const analysis = generation.gptAnalysis as GptAnalysis | null;
 
   const copyToClipboard = async (text: string, field: string) => {
@@ -76,6 +79,15 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
             >
               <Download className="w-3.5 h-3.5 mr-1.5" />
               Скачать
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/editor/${generation.id}`)}
+              data-testid="button-edit"
+            >
+              <Pencil className="w-3.5 h-3.5 mr-1.5" />
+              Редактировать
             </Button>
             <Button
               size="sm"

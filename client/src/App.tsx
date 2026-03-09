@@ -7,6 +7,7 @@ import NotFound from "@/pages/not-found";
 import Home from "@/pages/home";
 import Pricing from "@/pages/pricing";
 import PaymentSuccess from "@/pages/payment-success";
+import Editor from "@/pages/editor";
 
 function Router() {
   return (
@@ -14,6 +15,7 @@ function Router() {
       <Route path="/" component={Home} />
       <Route path="/pricing" component={Pricing} />
       <Route path="/payment-success" component={PaymentSuccess} />
+      <Route path="/editor/:id" component={Editor} />
       <Route component={NotFound} />
     </Switch>
   );

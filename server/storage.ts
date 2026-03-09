@@ -57,6 +57,8 @@ export class MemStorage implements IStorage {
       gptAnalysis: gen.gptAnalysis ?? null,
       kieTaskId: gen.kieTaskId ?? null,
       resultImageUrl: gen.resultImageUrl ?? null,
+      backgroundTaskId: gen.backgroundTaskId ?? null,
+      backgroundImageUrl: gen.backgroundImageUrl ?? null,
       status: gen.status ?? "pending",
       errorMessage: gen.errorMessage ?? null,
       model: gen.model ?? "nano-banana-pro",

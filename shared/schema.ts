@@ -14,6 +14,8 @@ export const generations = pgTable("generations", {
   gptAnalysis: jsonb("gpt_analysis"),
   kieTaskId: text("kie_task_id"),
   resultImageUrl: text("result_image_url"),
+  backgroundTaskId: text("background_task_id"),
+  backgroundImageUrl: text("background_image_url"),
   status: text("status").notNull().default("pending"),
   errorMessage: text("error_message"),
   model: text("model").default("nano-banana-pro"),
