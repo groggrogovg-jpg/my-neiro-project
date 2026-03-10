@@ -7,14 +7,13 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import UploadZone from "@/components/upload-zone";
 import GenerationCard from "@/components/generation-card";
 import ResultView from "@/components/result-view";
 import {
-  Sparkles, History, ArrowRight, Zap, Target, Layers, Star,
-  ChevronLeft, ChevronRight, RulerIcon, AlignLeft, CreditCard, Loader2, RefreshCw,
+  Sparkles, History, Zap, Star,
+  CreditCard, Loader2, RefreshCw, Camera, Type, Video,
+  ImagePlus, X, ChevronDown, ChevronUp, Info, Target,
+  CheckSquare, Square,
 } from "lucide-react";
 import type { Generation } from "@shared/schema";
 import { MODELS, ASPECT_RATIOS, INITIAL_STARS, starsToGenerations, type ModelId, type AspectRatioId } from "@shared/schema";
@@ -34,29 +33,40 @@ function setStarsStorage(n: number) {
   localStorage.setItem(STARS_KEY, String(Math.max(0, n)));
 }
 
-type WizardStep = 1 | 2 | 3;
+type ContentTab = "photo" | "card" | "video";
+type VideoDuration = 5 | 10;
+type FormatId = "8:16" | "3:4" | "1:1" | "4:5" | "16:9";
+
+const FORMATS: { id: FormatId; label: string }[] = [
+  { id: "8:16", label: "8:16" },
+  { id: "3:4", label: "3:4" },
+  { id: "1:1", label: "1:1" },
+  { id: "4:5", label: "4:5" },
+  { id: "16:9", label: "16:9" },
+];
 
 export default function Home() {
-  const [currentStep, setCurrentStep] = useState<WizardStep>(1);
-  const [stepDirection, setStepDirection] = useState<"forward" | "back">("forward");
-  const [animating, setAnimating] = useState(false);
-
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
-  const [height, setHeight] = useState("");
-  const [width, setWidth] = useState("");
-  const [depth, setDepth] = useState("");
-
   const [selectedModel, setSelectedModel] = useState<ModelId>("nano-banana-pro");
   const [selectedAspectRatio, setSelectedAspectRatio] = useState<AspectRatioId>("1:1");
-
   const [activeGenerationId, setActiveGenerationId] = useState<string | null>(null);
   const [stars, setStars] = useState<number>(getStars);
   const pendingStarCostRef = useRef<number>(0);
   const [pendingPaymentLabel, setPendingPaymentLabel] = useState<string | null>(null);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<ContentTab>("card");
+  const [selectedFormat, setSelectedFormat] = useState<FormatId>("1:1");
+  const [creativity, setCreativity] = useState(50);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [videoDuration, setVideoDuration] = useState<VideoDuration>(5);
+  const [videoLooping, setVideoLooping] = useState(false);
+  const [videoCardMode, setVideoCardMode] = useState(false);
+  const [videoDesc, setVideoDesc] = useState("");
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -64,6 +74,16 @@ export default function Home() {
     setStarsStorage(n);
     setStars(Math.max(0, n));
   };
+
+  useEffect(() => {
+    const handler = (e: StorageEvent) => {
+      if (e.key === STARS_KEY && e.newValue !== null) {
+        setStars(parseInt(e.newValue, 10) || 0);
+      }
+    };
+    window.addEventListener("storage", handler);
+    return () => window.removeEventListener("storage", handler);
+  }, []);
 
   useEffect(() => {
     const pending = localStorage.getItem("kardo_pending_payment");
@@ -86,10 +106,7 @@ export default function Home() {
       localStorage.setItem(creditedKey, "1");
       localStorage.removeItem("kardo_pending_payment");
       setPendingPaymentLabel(null);
-      toast({
-        title: `+${amount} ⭐ зачислено!`,
-        description: "Звёзды добавлены на ваш баланс. Приятной работы!",
-      });
+      toast({ title: `+${amount} ⭐ зачислено!`, description: "Звёзды добавлены на ваш баланс. Приятной работы!" });
     };
 
     const interval = setInterval(async () => {
@@ -98,24 +115,13 @@ export default function Home() {
         const res = await fetch(`/api/payment/verify?label=${encodeURIComponent(label)}`);
         if (res.ok) {
           const data = await res.json();
-          if (data.paid) {
-            clearInterval(interval);
-            creditStars(data.stars || starsToAdd);
-            return;
-          }
-          if (data.tokenExpired) {
-            clearInterval(interval);
-            return;
-          }
+          if (data.paid) { clearInterval(interval); creditStars(data.stars || starsToAdd); return; }
+          if (data.tokenExpired) { clearInterval(interval); return; }
         } else {
           const res2 = await fetch(`/api/payment/pending?label=${encodeURIComponent(label)}`);
           if (res2.ok) {
             const data2 = await res2.json();
-            if (data2.found && data2.confirmed) {
-              clearInterval(interval);
-              creditStars(data2.stars || starsToAdd);
-              return;
-            }
+            if (data2.found && data2.confirmed) { clearInterval(interval); creditStars(data2.stars || starsToAdd); return; }
           }
         }
       } catch {}
@@ -123,16 +129,6 @@ export default function Home() {
     }, 5000);
     return () => clearInterval(interval);
   }, []);
-
-  const goToStep = (step: WizardStep) => {
-    if (animating) return;
-    setStepDirection(step > currentStep ? "forward" : "back");
-    setAnimating(true);
-    setTimeout(() => {
-      setCurrentStep(step);
-      setAnimating(false);
-    }, 220);
-  };
 
   const { data: generations = [] } = useQuery<Generation[]>({
     queryKey: ["/api/generations"],
@@ -188,18 +184,7 @@ export default function Home() {
   }, [polledGeneration?.status]);
 
   const currentModel = MODELS.find((m) => m.id === selectedModel)!;
-  const canGenerate = stars >= currentModel.stars;
-
-  const buildNotesText = () => {
-    const parts: string[] = [];
-    if (notes.trim()) parts.push(notes.trim());
-    const dims: string[] = [];
-    if (height) dims.push(`высота: ${height} см`);
-    if (width) dims.push(`ширина: ${width} см`);
-    if (depth) dims.push(`глубина: ${depth} см`);
-    if (dims.length > 0) parts.push(`Размеры: ${dims.join(", ")}`);
-    return parts.join(". ");
-  };
+  const canGenerate = stars >= currentModel.stars && selectedFiles.length > 0;
 
   const generateMutation = useMutation({
     mutationFn: async (file: File) => {
@@ -207,13 +192,8 @@ export default function Home() {
       formData.append("image", file);
       formData.append("model", selectedModel);
       formData.append("aspectRatio", selectedAspectRatio);
-      const notesText = buildNotesText();
-      if (notesText) formData.append("notes", notesText);
-
-      const response = await fetch("/api/generate", {
-        method: "POST",
-        body: formData,
-      });
+      if (notes.trim()) formData.append("notes", notes.trim());
+      const response = await fetch("/api/generate", { method: "POST", body: formData });
       if (!response.ok) {
         const text = await response.text();
         let msg = "Ошибка";
@@ -232,42 +212,62 @@ export default function Home() {
     },
   });
 
-  const handleFileSelect = useCallback((file: File) => {
-    if (!file) {
-      setSelectedFile(null);
-      setPreviewUrl(null);
-      return;
-    }
-    setSelectedFile(file);
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-  }, []);
+  const handleFilesAdd = useCallback((files: FileList | File[]) => {
+    const arr = Array.from(files).slice(0, 4 - selectedFiles.length);
+    if (!arr.length) return;
+    const newFiles = [...selectedFiles, ...arr].slice(0, 4);
+    const newUrls = newFiles.map((f, i) => previewUrls[i] ?? URL.createObjectURL(f));
+    setSelectedFiles(newFiles);
+    setPreviewUrls(newUrls);
+  }, [selectedFiles, previewUrls]);
+
+  const handleRemoveFile = (idx: number) => {
+    const newFiles = selectedFiles.filter((_, i) => i !== idx);
+    const newUrls = previewUrls.filter((_, i) => i !== idx);
+    setSelectedFiles(newFiles);
+    setPreviewUrls(newUrls);
+  };
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    if (e.dataTransfer.files.length) handleFilesAdd(e.dataTransfer.files);
+  }, [handleFilesAdd]);
 
   const handleGenerate = () => {
-    if (!selectedFile || !canGenerate) return;
-    generateMutation.mutate(selectedFile);
+    if (!selectedFiles[0] || !canGenerate) return;
+    generateMutation.mutate(selectedFiles[0]);
   };
 
   const handleNewGeneration = () => {
     setActiveGenerationId(null);
-    setSelectedFile(null);
-    setPreviewUrl(null);
+    setSelectedFiles([]);
+    setPreviewUrls([]);
     setNotes("");
-    setHeight(""); setWidth(""); setDepth("");
-    setCurrentStep(1);
   };
 
   const handleSelectHistory = (gen: Generation) => {
     setActiveGenerationId(gen.id);
-    setSelectedFile(null);
-    setPreviewUrl(null);
+    setSelectedFiles([]);
+    setPreviewUrls([]);
   };
 
   const isDone = activeGeneration?.status === "done";
   const isProcessing = activeGeneration && !["done", "error"].includes(activeGeneration.status ?? "");
   const isError = activeGeneration?.status === "error";
 
-  const showWizard = !activeGenerationId;
+  const formatToAspect: Record<FormatId, AspectRatioId> = {
+    "8:16": "9:16",
+    "3:4": "3:4",
+    "1:1": "1:1",
+    "4:5": "4:5",
+    "16:9": "4:3",
+  };
+
+  const handleFormatSelect = (f: FormatId) => {
+    setSelectedFormat(f);
+    const mapped = formatToAspect[f];
+    if (mapped) setSelectedAspectRatio(mapped);
+  };
 
   return (
     <div className="min-h-screen bg-background">
@@ -305,11 +305,7 @@ export default function Home() {
         <div className="border-b border-amber-500/30 bg-amber-500/5">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
-              {verifyingPayment ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
-              )}
+              {verifyingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4 fill-amber-500 text-amber-500" />}
               <span>Платёж в обработке — звёзды будут зачислены автоматически</span>
             </div>
             <button
@@ -326,9 +322,7 @@ export default function Home() {
                     if (data.paid) {
                       const pending = localStorage.getItem("kardo_pending_payment");
                       let starsToAdd = data.stars;
-                      if (!starsToAdd && pending) {
-                        try { starsToAdd = JSON.parse(pending).stars; } catch {}
-                      }
+                      if (!starsToAdd && pending) { try { starsToAdd = JSON.parse(pending).stars; } catch {} }
                       const creditedKey = `kardo_credited_${pendingPaymentLabel}`;
                       updateStars(getStars() + starsToAdd);
                       localStorage.setItem(creditedKey, "1");
@@ -357,72 +351,78 @@ export default function Home() {
         </div>
       )}
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-5">
-            {isDone && activeGeneration ? (
-              <ResultView generation={activeGeneration} onNewGeneration={handleNewGeneration} />
-            ) : isProcessing && activeGeneration ? (
-              <ProcessingView generation={activeGeneration} />
-            ) : isError && activeGeneration ? (
-              <ErrorView generation={activeGeneration} onRetry={handleNewGeneration} />
-            ) : showWizard ? (
-              <WizardView
-                currentStep={currentStep}
-                stepDirection={stepDirection}
-                animating={animating}
-                goToStep={goToStep}
-                selectedFile={selectedFile}
-                previewUrl={previewUrl}
-                onFileSelect={handleFileSelect}
-                notes={notes}
-                setNotes={setNotes}
-                height={height}
-                setHeight={setHeight}
-                width={width}
-                setWidth={setWidth}
-                depth={depth}
-                setDepth={setDepth}
-                selectedModel={selectedModel}
-                setSelectedModel={setSelectedModel}
-                selectedAspectRatio={selectedAspectRatio}
-                setSelectedAspectRatio={setSelectedAspectRatio}
-                stars={stars}
-                canGenerate={canGenerate}
-                currentModel={currentModel}
-                isPending={generateMutation.isPending}
-                onGenerate={handleGenerate}
-              />
-            ) : null}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+        <div className="flex flex-col lg:flex-row gap-6 items-start">
+          <div className="w-full lg:w-[340px] flex-shrink-0 space-y-3">
+            <PhotoBlock
+              selectedFiles={selectedFiles}
+              previewUrls={previewUrls}
+              onFilesAdd={handleFilesAdd}
+              onRemove={handleRemoveFile}
+              onDrop={handleDrop}
+              fileInputRef={fileInputRef}
+            />
+
+            <GenerateBlock
+              activeTab={activeTab}
+              setActiveTab={setActiveTab}
+              notes={notes}
+              setNotes={setNotes}
+              selectedModel={selectedModel}
+              setSelectedModel={setSelectedModel}
+              selectedFormat={selectedFormat}
+              handleFormatSelect={handleFormatSelect}
+              creativity={creativity}
+              setCreativity={setCreativity}
+              advancedOpen={advancedOpen}
+              setAdvancedOpen={setAdvancedOpen}
+              videoDuration={videoDuration}
+              setVideoDuration={setVideoDuration}
+              videoLooping={videoLooping}
+              setVideoLooping={setVideoLooping}
+              videoCardMode={videoCardMode}
+              setVideoCardMode={setVideoCardMode}
+              videoDesc={videoDesc}
+              setVideoDesc={setVideoDesc}
+              stars={stars}
+              canGenerate={canGenerate}
+              currentModel={currentModel}
+              isPending={generateMutation.isPending}
+              hasFiles={selectedFiles.length > 0}
+              onGenerate={handleGenerate}
+            />
           </div>
 
-          <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              <History className="w-4 h-4 text-muted-foreground" />
-              <span className="text-sm font-medium text-foreground">История</span>
-              {generations.length > 0 && (
-                <Badge variant="secondary" className="text-xs ml-auto">{generations.length}</Badge>
-              )}
-            </div>
-            {generations.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground text-sm">
-                <History className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                <p>Здесь появятся ваши карточки</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {generations.map((gen) => (
-                  <GenerationCard
-                    key={gen.id}
-                    generation={gen}
-                    isActive={gen.id === activeGenerationId}
-                    onClick={() => handleSelectHistory(gen)}
-                  />
-                ))}
+          <div className="flex-1 min-w-0 space-y-4">
+            <ResultsPanel
+              isDone={isDone}
+              isProcessing={!!isProcessing}
+              isError={!!isError}
+              activeGeneration={activeGeneration}
+              onNewGeneration={handleNewGeneration}
+            />
+
+            {generations.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <History className="w-4 h-4 text-muted-foreground" />
+                  <span className="text-sm font-medium text-foreground">История</span>
+                  <Badge variant="secondary" className="text-xs ml-auto">{generations.length}</Badge>
+                </div>
+                <div className="space-y-2">
+                  {generations.map((gen) => (
+                    <GenerationCard
+                      key={gen.id}
+                      generation={gen}
+                      isActive={gen.id === activeGenerationId}
+                      onClick={() => handleSelectHistory(gen)}
+                    />
+                  ))}
+                </div>
+                <Separator />
               </div>
             )}
 
-            <Separator />
             <Link href="/pricing">
               <button className="w-full flex items-center justify-between p-3 rounded-lg border border-border bg-card hover:border-primary/50 hover:bg-primary/3 transition-all text-sm group" data-testid="link-pricing-card">
                 <div className="text-left">
@@ -439,285 +439,555 @@ export default function Home() {
   );
 }
 
-function StepIndicator({ current, total }: { current: number; total: number }) {
-  const labels = ["Фото", "Описание", "Настройки"];
+function PhotoBlock({
+  selectedFiles, previewUrls, onFilesAdd, onRemove, onDrop, fileInputRef,
+}: {
+  selectedFiles: File[];
+  previewUrls: string[];
+  onFilesAdd: (files: FileList | File[]) => void;
+  onRemove: (idx: number) => void;
+  onDrop: (e: React.DragEvent) => void;
+  fileInputRef: React.RefObject<HTMLInputElement>;
+}) {
+  const [dragging, setDragging] = useState(false);
+
   return (
-    <div className="flex items-center justify-between mb-6">
-      {Array.from({ length: total }, (_, i) => i + 1).map((step) => (
-        <div key={step} className="flex items-center flex-1">
-          <div className="flex flex-col items-center flex-1">
-            <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300 ${
-              step < current ? "bg-primary text-primary-foreground"
-              : step === current ? "bg-primary text-primary-foreground ring-4 ring-primary/20"
-              : "bg-muted text-muted-foreground"
-            }`}>
-              {step < current ? (
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                </svg>
-              ) : step}
-            </div>
-            <span className={`text-xs mt-1 font-medium transition-colors ${step === current ? "text-primary" : "text-muted-foreground"}`}>
-              {labels[step - 1]}
-            </span>
-          </div>
-          {step < total && (
-            <div className={`h-0.5 flex-1 transition-colors duration-500 ${step < current ? "bg-primary" : "bg-border"}`} style={{ maxWidth: 60 }} />
-          )}
+    <Card className="p-4">
+      <div className="flex items-center justify-between mb-3">
+        <span className="text-sm font-semibold text-foreground">Ваш товар</span>
+        <span className="text-2xl font-bold text-muted-foreground/30 leading-none">01</span>
+      </div>
+
+      {selectedFiles.length === 0 ? (
+        <div
+          className={`rounded-xl border-2 border-dashed transition-colors flex flex-col items-center justify-center py-10 px-4 cursor-pointer ${
+            dragging ? "border-primary bg-primary/5" : "border-border hover:border-primary/50 bg-muted/20"
+          }`}
+          onDrop={(e) => { setDragging(false); onDrop(e); }}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onClick={() => fileInputRef.current?.click()}
+          data-testid="upload-zone"
+        >
+          <ImagePlus className="w-8 h-8 text-muted-foreground/50 mb-3" />
+          <p className="text-sm font-medium text-foreground mb-0.5">Перетащите фото сюда</p>
+          <p className="text-xs text-muted-foreground">или <span className="text-primary font-medium">выберите файл</span></p>
+          <p className="text-xs text-muted-foreground mt-4">До 4 фото товара с разных сторон</p>
         </div>
-      ))}
-    </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            {previewUrls.map((url, i) => (
+              <div key={i} className="relative rounded-lg overflow-hidden bg-muted aspect-square group">
+                <img src={url} alt={`Фото ${i + 1}`} className="w-full h-full object-cover" data-testid={`preview-${i}`} />
+                <button
+                  onClick={() => onRemove(i)}
+                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                  data-testid={`remove-photo-${i}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+            {selectedFiles.length < 4 && (
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="aspect-square rounded-lg border-2 border-dashed border-border hover:border-primary/50 bg-muted/20 hover:bg-muted/40 flex flex-col items-center justify-center gap-1 transition-colors"
+                data-testid="add-photo-btn"
+              >
+                <ImagePlus className="w-5 h-5 text-muted-foreground" />
+                <span className="text-xs text-muted-foreground">Добавить</span>
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground text-center">
+            {selectedFiles.length} из 4 фото · <button className="text-primary hover:underline" onClick={() => fileInputRef.current?.click()}>добавить ещё</button>
+          </p>
+        </div>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        data-testid="input-file"
+        onChange={(e) => { if (e.target.files) { onFilesAdd(e.target.files); e.target.value = ""; } }}
+      />
+    </Card>
   );
 }
 
-function WizardView({
-  currentStep, stepDirection, animating, goToStep,
-  selectedFile, previewUrl, onFileSelect,
-  notes, setNotes, height, setHeight, width, setWidth, depth, setDepth,
-  selectedModel, setSelectedModel, selectedAspectRatio, setSelectedAspectRatio,
-  stars, canGenerate, currentModel, isPending, onGenerate,
+function GenerateBlock({
+  activeTab, setActiveTab,
+  notes, setNotes,
+  selectedModel, setSelectedModel,
+  selectedFormat, handleFormatSelect,
+  creativity, setCreativity,
+  advancedOpen, setAdvancedOpen,
+  videoDuration, setVideoDuration,
+  videoLooping, setVideoLooping,
+  videoCardMode, setVideoCardMode,
+  videoDesc, setVideoDesc,
+  stars, canGenerate, currentModel, isPending, hasFiles,
+  onGenerate,
 }: {
-  currentStep: WizardStep;
-  stepDirection: "forward" | "back";
-  animating: boolean;
-  goToStep: (s: WizardStep) => void;
-  selectedFile: File | null;
-  previewUrl: string | null;
-  onFileSelect: (f: File) => void;
-  notes: string;
-  setNotes: (v: string) => void;
-  height: string; setHeight: (v: string) => void;
-  width: string; setWidth: (v: string) => void;
-  depth: string; setDepth: (v: string) => void;
+  activeTab: ContentTab; setActiveTab: (t: ContentTab) => void;
+  notes: string; setNotes: (v: string) => void;
   selectedModel: ModelId; setSelectedModel: (m: ModelId) => void;
-  selectedAspectRatio: AspectRatioId; setSelectedAspectRatio: (r: AspectRatioId) => void;
+  selectedFormat: FormatId; handleFormatSelect: (f: FormatId) => void;
+  creativity: number; setCreativity: (v: number) => void;
+  advancedOpen: boolean; setAdvancedOpen: (v: boolean) => void;
+  videoDuration: VideoDuration; setVideoDuration: (v: VideoDuration) => void;
+  videoLooping: boolean; setVideoLooping: (v: boolean) => void;
+  videoCardMode: boolean; setVideoCardMode: (v: boolean) => void;
+  videoDesc: string; setVideoDesc: (v: string) => void;
   stars: number; canGenerate: boolean;
   currentModel: typeof MODELS[number];
-  isPending: boolean;
+  isPending: boolean; hasFiles: boolean;
   onGenerate: () => void;
 }) {
-  const slideClass = animating
-    ? stepDirection === "forward"
-      ? "opacity-0 translate-x-4"
-      : "opacity-0 -translate-x-4"
-    : "opacity-100 translate-x-0";
+  const tabs: { id: ContentTab; label: string; icon: React.ReactNode }[] = [
+    { id: "photo", label: "Фото", icon: <Camera className="w-3.5 h-3.5" /> },
+    { id: "card", label: "Карточка", icon: <Type className="w-3.5 h-3.5" /> },
+    { id: "video", label: "Видео", icon: <Video className="w-3.5 h-3.5" /> },
+  ];
+
+  const tabDesc: Record<ContentTab, string> = {
+    photo: "Улучшайте и обрабатывайте фото товара",
+    card: "Делайте готовые карточки товара с инфографикой и текстом",
+    video: "Превращайте любое изображение в короткое видео",
+  };
 
   return (
-    <Card className="p-5 sm:p-6">
-      <StepIndicator current={currentStep} total={3} />
+    <Card className="p-4">
+      <div className="flex items-center justify-between mb-4">
+        <span className="text-sm font-semibold text-foreground">Настройте генерацию</span>
+        <span className="text-2xl font-bold text-muted-foreground/30 leading-none">02</span>
+      </div>
 
-      <div className={`transition-all duration-200 ${slideClass}`}>
-        {currentStep === 1 && (
-          <Step1
-            selectedFile={selectedFile}
-            previewUrl={previewUrl}
-            onFileSelect={onFileSelect}
-            onNext={() => goToStep(2)}
-          />
+      <div className="mb-3">
+        <p className="text-xs text-muted-foreground mb-2 font-medium">Тип контента</p>
+        <div className="flex gap-1.5 p-1 bg-muted rounded-lg">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setActiveTab(t.id)}
+              data-testid={`tab-${t.id}`}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-medium transition-all ${
+                activeTab === t.id
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {t.icon}
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground mt-2">{tabDesc[activeTab]}</p>
+      </div>
+
+      <Separator className="mb-3" />
+
+      {activeTab === "card" && (
+        <CardTabContent
+          notes={notes}
+          setNotes={setNotes}
+          selectedModel={selectedModel}
+          setSelectedModel={setSelectedModel}
+          selectedFormat={selectedFormat}
+          handleFormatSelect={handleFormatSelect}
+          creativity={creativity}
+          setCreativity={setCreativity}
+          advancedOpen={advancedOpen}
+          setAdvancedOpen={setAdvancedOpen}
+          stars={stars}
+        />
+      )}
+
+      {activeTab === "photo" && (
+        <PhotoTabContent
+          notes={notes}
+          setNotes={setNotes}
+          advancedOpen={advancedOpen}
+          setAdvancedOpen={setAdvancedOpen}
+        />
+      )}
+
+      {activeTab === "video" && (
+        <VideoTabContent
+          videoDesc={videoDesc}
+          setVideoDesc={setVideoDesc}
+          videoDuration={videoDuration}
+          setVideoDuration={setVideoDuration}
+          videoLooping={videoLooping}
+          setVideoLooping={setVideoLooping}
+          videoCardMode={videoCardMode}
+          setVideoCardMode={setVideoCardMode}
+          advancedOpen={advancedOpen}
+          setAdvancedOpen={setAdvancedOpen}
+        />
+      )}
+
+      <div className="mt-4">
+        {!hasFiles && (
+          <p className="text-xs text-muted-foreground text-center mb-2">Сначала загрузите фото товара</p>
         )}
-        {currentStep === 2 && (
-          <Step2
-            notes={notes}
-            setNotes={setNotes}
-            height={height}
-            setHeight={setHeight}
-            width={width}
-            setWidth={setWidth}
-            depth={depth}
-            setDepth={setDepth}
-            onBack={() => goToStep(1)}
-            onNext={() => goToStep(3)}
-          />
+        {hasFiles && stars < currentModel.stars && (
+          <p className="text-xs text-destructive text-center mb-2">
+            Недостаточно звёзд. Нужно {currentModel.stars} ⭐, у вас {stars} ⭐
+          </p>
         )}
-        {currentStep === 3 && (
-          <Step3
-            selectedModel={selectedModel}
-            setSelectedModel={setSelectedModel}
-            selectedAspectRatio={selectedAspectRatio}
-            setSelectedAspectRatio={setSelectedAspectRatio}
-            stars={stars}
-            canGenerate={canGenerate}
-            currentModel={currentModel}
-            isPending={isPending}
-            onBack={() => goToStep(2)}
-            onGenerate={onGenerate}
-          />
-        )}
+        <Button
+          className="w-full font-semibold"
+          size="lg"
+          onClick={stars < currentModel.stars || !hasFiles ? undefined : onGenerate}
+          disabled={isPending}
+          data-testid="button-generate"
+        >
+          {isPending ? (
+            <><div className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin mr-2" />Запускаем...</>
+          ) : stars === 0 ? (
+            <><Link href="/pricing" className="flex items-center gap-2 w-full justify-center"><Star className="w-4 h-4" />Пополнить искры</Link></>
+          ) : activeTab === "video" ? (
+            <><Sparkles className="w-4 h-4 mr-2" />{hasFiles ? "Создать видео" : "Загрузите фото"}</>
+          ) : (
+            <><Sparkles className="w-4 h-4 mr-2" />{hasFiles ? `Создать карточку · ${currentModel.stars} ⭐` : "Загрузите фото"}</>
+          )}
+        </Button>
       </div>
     </Card>
   );
 }
 
-function Step1({
-  selectedFile, previewUrl, onFileSelect, onNext,
+function CardTabContent({
+  notes, setNotes, selectedModel, setSelectedModel,
+  selectedFormat, handleFormatSelect, creativity, setCreativity,
+  advancedOpen, setAdvancedOpen, stars,
 }: {
-  selectedFile: File | null;
-  previewUrl: string | null;
-  onFileSelect: (f: File) => void;
-  onNext: () => void;
+  notes: string; setNotes: (v: string) => void;
+  selectedModel: ModelId; setSelectedModel: (m: ModelId) => void;
+  selectedFormat: FormatId; handleFormatSelect: (f: FormatId) => void;
+  creativity: number; setCreativity: (v: number) => void;
+  advancedOpen: boolean; setAdvancedOpen: (v: boolean) => void;
+  stars: number;
 }) {
   return (
     <div className="space-y-4">
-      <div className="mb-2">
-        <h2 className="text-lg font-semibold text-foreground mb-1">Загрузите фото товара</h2>
-        <p className="text-sm text-muted-foreground">ИИ проанализирует продукт и создаст продающий текст</p>
-      </div>
-      <UploadZone onFileSelect={onFileSelect} previewUrl={previewUrl} />
-      {selectedFile && (
-        <Button className="w-full" size="lg" onClick={onNext} data-testid="button-step1-next">
-          Далее — добавить описание
-          <ChevronRight className="w-4 h-4 ml-2" />
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function Step2({
-  notes, setNotes, height, setHeight, width, setWidth, depth, setDepth,
-  onBack, onNext,
-}: {
-  notes: string; setNotes: (v: string) => void;
-  height: string; setHeight: (v: string) => void;
-  width: string; setWidth: (v: string) => void;
-  depth: string; setDepth: (v: string) => void;
-  onBack: () => void;
-  onNext: () => void;
-}) {
-  const hasAnyDim = height || width || depth;
-  return (
-    <div className="space-y-5">
-      <div className="mb-2">
-        <h2 className="text-lg font-semibold text-foreground mb-1">Примечание к товару</h2>
-        <p className="text-sm text-muted-foreground">Необязательно, но помогает ИИ точнее описать продукт</p>
-      </div>
-
-      <div className="space-y-2">
-        <Label className="flex items-center gap-1.5 text-sm font-medium">
-          <AlignLeft className="w-3.5 h-3.5 text-primary" />
-          Описание / особенности товара
-        </Label>
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <p className="text-xs font-medium text-foreground">О чём рассказать</p>
+          <button className="flex items-center gap-1 text-xs text-primary font-medium opacity-70 hover:opacity-100 transition-opacity">
+            <Sparkles className="w-3 h-3" />
+            AI идея
+          </button>
+        </div>
+        <p className="text-xs text-muted-foreground mb-1.5">Напишите в свободной форме, какой текст хотите видеть на карточке (преимущества или качества товара)</p>
         <Textarea
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="Например: Кожаный кошелёк ручной работы, премиальная итальянская кожа, RFID-защита, 6 отсеков для карт..."
+          placeholder="Например: натуральный состав, приятный запах, быстрый эффект..."
           rows={3}
           className="resize-none text-sm"
           data-testid="input-notes"
         />
       </div>
 
-      <div className="space-y-2">
-        <Label className="flex items-center gap-1.5 text-sm font-medium">
-          <RulerIcon className="w-3.5 h-3.5 text-primary" />
-          Размеры товара (см)
-          <span className="text-muted-foreground font-normal text-xs ml-1">— необязательно</span>
-        </Label>
-        <div className="grid grid-cols-3 gap-3">
-          {[
-            { label: "Высота", value: height, set: setHeight, id: "input-height" },
-            { label: "Ширина", value: width, set: setWidth, id: "input-width" },
-            { label: "Глубина", value: depth, set: setDepth, id: "input-depth" },
-          ].map(({ label, value, set, id }) => (
-            <div key={label} className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">{label}</Label>
-              <div className="relative">
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.1"
-                  value={value}
-                  onChange={(e) => set(e.target.value)}
-                  placeholder="0"
-                  className="pr-8 text-sm"
-                  data-testid={id}
-                />
-                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">см</span>
-              </div>
+      <ModelPills selected={selectedModel} onChange={setSelectedModel} stars={stars} />
+
+      <button
+        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors w-full"
+        onClick={() => setAdvancedOpen(!advancedOpen)}
+        data-testid="button-advanced"
+      >
+        {advancedOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        Расширенные настройки
+      </button>
+
+      {advancedOpen && (
+        <div className="space-y-4 pt-1 border-t border-border">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <p className="text-xs font-medium text-foreground mb-1.5 flex items-center gap-1">
+                Фото-основа <Info className="w-3 h-3 text-muted-foreground" />
+              </p>
+              <SmallUploadZone label="Сначала сгенерируйте" disabled />
             </div>
-          ))}
+            <div>
+              <p className="text-xs font-medium text-foreground mb-1.5 flex items-center gap-1">
+                Дизайн-референс <Info className="w-3 h-3 text-muted-foreground" />
+              </p>
+              <SmallUploadZone label="Необязательно" />
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-medium text-foreground mb-2 flex items-center gap-1">
+              Креативность <Info className="w-3 h-3 text-muted-foreground" />
+            </p>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={creativity}
+              onChange={(e) => setCreativity(Number(e.target.value))}
+              className="w-full accent-primary"
+              data-testid="slider-creativity"
+            />
+            <div className="flex justify-between text-xs text-muted-foreground mt-1">
+              <span>Точная копия</span>
+              <span>Свободный стиль</span>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-medium text-foreground mb-2">Формат</p>
+            <div className="flex gap-1.5 flex-wrap">
+              {FORMATS.map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => handleFormatSelect(f.id)}
+                  data-testid={`format-${f.id.replace(":", "x")}`}
+                  className={`px-3 py-1 rounded-md text-xs font-medium border transition-all ${
+                    selectedFormat === f.id
+                      ? "bg-foreground text-background border-foreground"
+                      : "border-border text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-        {hasAnyDim && (
-          <p className="text-xs text-muted-foreground bg-muted/50 rounded-md px-3 py-2">
-            Размеры будут добавлены в карточку как инфографика
-          </p>
-        )}
+      )}
+    </div>
+  );
+}
+
+function PhotoTabContent({
+  notes, setNotes, advancedOpen, setAdvancedOpen,
+}: {
+  notes: string; setNotes: (v: string) => void;
+  advancedOpen: boolean; setAdvancedOpen: (v: boolean) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <p className="text-xs font-medium text-foreground">Описание / пожелания</p>
+        </div>
+        <Textarea
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="Например: убрать фон, улучшить освещение, добавить тени..."
+          rows={3}
+          className="resize-none text-sm"
+          data-testid="input-notes"
+        />
       </div>
 
-      <div className="flex gap-3 pt-1">
-        <Button variant="outline" onClick={onBack} data-testid="button-step2-back">
-          <ChevronLeft className="w-4 h-4 mr-1" />
-          Назад
-        </Button>
-        <Button className="flex-1" onClick={onNext} data-testid="button-step2-next">
-          Далее — выбрать настройки
-          <ChevronRight className="w-4 h-4 ml-2" />
-        </Button>
+      <button
+        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+        onClick={() => setAdvancedOpen(!advancedOpen)}
+      >
+        {advancedOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        Расширенные настройки
+      </button>
+
+      {advancedOpen && (
+        <div className="space-y-3 pt-1 border-t border-border">
+          <div>
+            <p className="text-xs font-medium text-foreground mb-1.5">Фон-референс</p>
+            <SmallUploadZone label="Необязательно" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VideoTabContent({
+  videoDesc, setVideoDesc, videoDuration, setVideoDuration,
+  videoLooping, setVideoLooping, videoCardMode, setVideoCardMode,
+  advancedOpen, setAdvancedOpen,
+}: {
+  videoDesc: string; setVideoDesc: (v: string) => void;
+  videoDuration: VideoDuration; setVideoDuration: (v: VideoDuration) => void;
+  videoLooping: boolean; setVideoLooping: (v: boolean) => void;
+  videoCardMode: boolean; setVideoCardMode: (v: boolean) => void;
+  advancedOpen: boolean; setAdvancedOpen: (v: boolean) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="text-xs font-medium text-foreground mb-1.5 flex items-center gap-1">
+          Фото-основа
+        </p>
+        <SmallUploadZone label="Сначала сгенерируйте" disabled />
+        <p className="text-xs text-muted-foreground mt-1">Выберите изображение, из которого хотите сделать видео</p>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <p className="text-xs font-medium text-foreground">Описание видео</p>
+          <button className="flex items-center gap-1 text-xs text-primary font-medium opacity-70 hover:opacity-100 transition-opacity">
+            <Sparkles className="w-3 h-3" />
+            AI идея
+          </button>
+        </div>
+        <p className="text-xs text-muted-foreground mb-1.5">Опишите, каким должно быть видео: движение камеры, эффекты, настроение.</p>
+        <Textarea
+          value={videoDesc}
+          onChange={(e) => setVideoDesc(e.target.value.slice(0, 1500))}
+          placeholder="Например: Плавное приближение к товару, вращение на 360°, динамичная смена ракурсов..."
+          rows={4}
+          className="resize-none text-sm"
+          data-testid="input-video-desc"
+        />
+        <p className="text-right text-xs text-muted-foreground mt-1">{videoDesc.length}/1500</p>
+      </div>
+
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">Kling 1.5 Standard</span>
+        <span>— модель видеогенерации</span>
+      </div>
+
+      <button
+        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+        onClick={() => setAdvancedOpen(!advancedOpen)}
+        data-testid="button-advanced-video"
+      >
+        {advancedOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        Расширенные настройки
+      </button>
+
+      {advancedOpen && (
+        <div className="space-y-4 pt-1 border-t border-border">
+          <div>
+            <p className="text-xs font-medium text-foreground mb-2">Длительность видео</p>
+            <div className="flex gap-2">
+              {([5, 10] as VideoDuration[]).map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setVideoDuration(d)}
+                  data-testid={`duration-${d}`}
+                  className={`flex-1 py-2 rounded-lg text-sm font-medium border transition-all ${
+                    videoDuration === d
+                      ? "bg-foreground text-background border-foreground"
+                      : "border-border text-muted-foreground hover:border-primary/50"
+                  }`}
+                >
+                  {d} сек
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button
+            className="flex items-center gap-2 w-full text-left"
+            onClick={() => setVideoCardMode(!videoCardMode)}
+            data-testid="toggle-card-mode"
+          >
+            {videoCardMode ? <CheckSquare className="w-4 h-4 text-primary flex-shrink-0" /> : <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />}
+            <span className="text-xs text-foreground">Режим карточки</span>
+            <Info className="w-3 h-3 text-muted-foreground ml-auto" />
+          </button>
+
+          <button
+            className="flex items-center gap-2 w-full text-left"
+            onClick={() => setVideoLooping(!videoLooping)}
+            data-testid="toggle-looping"
+          >
+            {videoLooping ? <CheckSquare className="w-4 h-4 text-primary flex-shrink-0" /> : <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />}
+            <span className="text-xs text-foreground">Цикличное видео</span>
+            <Info className="w-3 h-3 text-muted-foreground ml-auto" />
+          </button>
+
+          <div>
+            <p className="text-xs font-medium text-foreground mb-1.5 flex items-center gap-1">
+              Финальный кадр <Info className="w-3 h-3 text-muted-foreground" />
+            </p>
+            <SmallUploadZone label="Необязательно" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ModelPills({ selected, onChange, stars }: { selected: ModelId; onChange: (m: ModelId) => void; stars: number }) {
+  return (
+    <div>
+      <p className="text-xs font-medium text-foreground mb-1.5">Модель</p>
+      <div className="flex gap-1.5">
+        {MODELS.map((m) => {
+          const isSelected = selected === m.id;
+          const canAfford = stars >= m.stars;
+          return (
+            <button
+              key={m.id}
+              onClick={() => onChange(m.id)}
+              data-testid={`model-${m.id}`}
+              className={`flex-1 flex flex-col items-center py-2 px-1 rounded-lg border text-xs transition-all ${
+                isSelected ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-border bg-muted/30 hover:border-primary/40"
+              } ${!canAfford ? "opacity-60" : ""}`}
+            >
+              <span className="font-semibold text-foreground leading-tight text-center mb-0.5">{m.name}</span>
+              <span className="text-amber-500 font-medium">{m.stars} ⭐</span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-function Step3({
-  selectedModel, setSelectedModel,
-  selectedAspectRatio, setSelectedAspectRatio,
-  stars, canGenerate, currentModel, isPending,
-  onBack, onGenerate,
-}: {
-  selectedModel: ModelId; setSelectedModel: (m: ModelId) => void;
-  selectedAspectRatio: AspectRatioId; setSelectedAspectRatio: (r: AspectRatioId) => void;
-  stars: number; canGenerate: boolean;
-  currentModel: typeof MODELS[number];
-  isPending: boolean;
-  onBack: () => void;
-  onGenerate: () => void;
-}) {
+function SmallUploadZone({ label, disabled }: { label: string; disabled?: boolean }) {
   return (
-    <div className="space-y-5">
-      <div className="mb-2">
-        <h2 className="text-lg font-semibold text-foreground mb-1">Настройки генерации</h2>
-        <p className="text-sm text-muted-foreground">Выберите модель и формат карточки</p>
-      </div>
-
-      <ModelSelector selected={selectedModel} onChange={setSelectedModel} stars={stars} />
-      <AspectRatioSelector selected={selectedAspectRatio} onChange={setSelectedAspectRatio} />
-
-      {!canGenerate && (
-        <div className="text-center text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">
-          Недостаточно звёзд. Нужно {currentModel.stars} ⭐, у вас {stars} ⭐
-        </div>
-      )}
-
-      <div className="flex gap-3 pt-1">
-        <Button variant="outline" onClick={onBack} disabled={isPending} data-testid="button-step3-back">
-          <ChevronLeft className="w-4 h-4 mr-1" />
-          Назад
-        </Button>
-        <Button
-          className="flex-1"
-          size="lg"
-          onClick={onGenerate}
-          disabled={isPending || !canGenerate}
-          data-testid="button-generate"
-        >
-          {isPending ? (
-            <>
-              <div className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin mr-2" />
-              Запускаем...
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-4 h-4 mr-2" />
-              Создать карточку
-              <span className="ml-2 flex items-center gap-0.5 text-xs opacity-80">
-                ({currentModel.stars} <Star className="w-3 h-3 fill-current" />)
-              </span>
-              <ArrowRight className="w-4 h-4 ml-1" />
-            </>
-          )}
-        </Button>
-      </div>
+    <div
+      className={`rounded-lg border-2 border-dashed border-border flex flex-col items-center justify-center py-3 px-2 gap-1 ${
+        disabled ? "opacity-50 cursor-not-allowed" : "hover:border-primary/40 cursor-pointer"
+      }`}
+    >
+      <ImagePlus className="w-4 h-4 text-muted-foreground/60" />
+      <span className="text-xs text-muted-foreground text-center">{label}</span>
     </div>
+  );
+}
+
+function ResultsPanel({
+  isDone, isProcessing, isError, activeGeneration, onNewGeneration,
+}: {
+  isDone: boolean; isProcessing: boolean; isError: boolean;
+  activeGeneration: Generation | null;
+  onNewGeneration: () => void;
+}) {
+  if (isDone && activeGeneration) {
+    return <ResultView generation={activeGeneration} onNewGeneration={onNewGeneration} />;
+  }
+  if (isProcessing && activeGeneration) {
+    return <ProcessingView generation={activeGeneration} />;
+  }
+  if (isError && activeGeneration) {
+    return <ErrorView generation={activeGeneration} onRetry={onNewGeneration} />;
+  }
+  return (
+    <Card className="p-0 overflow-hidden">
+      <div className="p-4 border-b border-border flex items-center justify-between">
+        <span className="text-sm font-semibold text-foreground">Результаты</span>
+      </div>
+      <div className="flex items-center justify-center py-16 text-center px-6">
+        <div className="space-y-2">
+          <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mx-auto">
+            <Target className="w-5 h-5 text-muted-foreground/40" />
+          </div>
+          <p className="text-sm text-muted-foreground">Здесь появится результат после генерации</p>
+        </div>
+      </div>
+    </Card>
   );
 }
 
@@ -762,132 +1032,11 @@ function StarBalance({ stars }: { stars: number }) {
               <span className="font-semibold text-foreground">{gens.nano2} кард</span>
             </div>
           </div>
-          {isLow && (
-            <p className="text-xs text-yellow-600 dark:text-yellow-400 font-medium pt-0.5">
-              ⚠️ Звёзды заканчиваются — пополните на странице тарифов
-            </p>
-          )}
-          {isEmpty && (
-            <p className="text-xs text-destructive font-medium pt-0.5">
-              Нет звёзд — перейдите к тарифам
-            </p>
-          )}
+          {isLow && <p className="text-xs text-yellow-600 dark:text-yellow-400 font-medium pt-0.5">⚠️ Звёзды заканчиваются — пополните на странице тарифов</p>}
+          {isEmpty && <p className="text-xs text-destructive font-medium pt-0.5">Нет звёзд — перейдите к тарифам</p>}
         </div>
       </div>
     </div>
-  );
-}
-
-function ModelSelector({
-  selected, onChange, stars,
-}: {
-  selected: ModelId; onChange: (m: ModelId) => void; stars: number;
-}) {
-  return (
-    <div className="space-y-2">
-      <p className="text-sm font-medium text-foreground">Модель генерации</p>
-      <div className="grid grid-cols-2 gap-3">
-        {MODELS.map((model) => {
-          const isSelected = selected === model.id;
-          const canAfford = stars >= model.stars;
-          return (
-            <button
-              key={model.id}
-              data-testid={`model-${model.id}`}
-              onClick={() => onChange(model.id)}
-              className={`relative text-left rounded-lg border p-3 transition-all ${
-                isSelected
-                  ? "border-primary bg-primary/5 ring-1 ring-primary"
-                  : "border-border bg-muted/30 hover:border-primary/50"
-              } ${!canAfford ? "opacity-60" : ""}`}
-            >
-              <div className="flex items-start justify-between gap-2 mb-1">
-                <span className="text-sm font-semibold text-foreground leading-tight">{model.name}</span>
-                <Badge
-                  variant={model.badge === "Премиум" ? "default" : "secondary"}
-                  className="text-xs flex-shrink-0"
-                >
-                  {model.badge}
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground mb-2">{model.description}</p>
-              <div className="flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400">
-                <Star className="w-3 h-3 fill-current" />
-                <span>{model.stars} звезды</span>
-                {!canAfford && <span className="text-destructive ml-1">(мало)</span>}
-              </div>
-              {isSelected && (
-                <div className="absolute top-2.5 right-2.5 w-1.5 h-1.5 rounded-full bg-primary" />
-              )}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function AspectRatioSelector({
-  selected, onChange,
-}: {
-  selected: AspectRatioId; onChange: (r: AspectRatioId) => void;
-}) {
-  const ratio = ASPECT_RATIOS.find((r) => r.id === selected);
-  return (
-    <div className="space-y-2">
-      <p className="text-sm font-medium text-foreground">Соотношение сторон</p>
-      <div className="grid grid-cols-5 gap-2">
-        {ASPECT_RATIOS.map((r) => {
-          const isSelected = selected === r.id;
-          return (
-            <button
-              key={r.id}
-              data-testid={`ratio-${r.id.replace(":", "x")}`}
-              onClick={() => onChange(r.id)}
-              title={r.marketplaces.join(", ")}
-              className={`flex flex-col items-center gap-1 rounded-lg border p-2 transition-all ${
-                isSelected
-                  ? "border-primary bg-primary/5 ring-1 ring-primary"
-                  : "border-border bg-muted/30 hover:border-primary/50"
-              }`}
-            >
-              <AspectPreview ratio={r.id} isSelected={isSelected} />
-              <span className={`text-xs font-medium ${isSelected ? "text-primary" : "text-foreground"}`}>
-                {r.label}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      {ratio && (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/50 rounded-md px-3 py-2">
-          <Target className="w-3 h-3 flex-shrink-0 text-primary" />
-          <span>
-            <span className="font-medium text-foreground">Рекомендуется:</span>{" "}
-            {ratio.marketplaces.join(", ")}
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function AspectPreview({ ratio, isSelected }: { ratio: string; isSelected: boolean }) {
-  const dims: Record<string, { w: number; h: number }> = {
-    "1:1": { w: 24, h: 24 },
-    "3:4": { w: 18, h: 24 },
-    "4:5": { w: 19, h: 24 },
-    "4:3": { w: 24, h: 18 },
-    "9:16": { w: 14, h: 24 },
-  };
-  const d = dims[ratio] ?? { w: 24, h: 24 };
-  return (
-    <div
-      className={`rounded border-2 transition-colors ${
-        isSelected ? "border-primary bg-primary/20" : "border-muted-foreground/30 bg-muted"
-      }`}
-      style={{ width: d.w, height: d.h }}
-    />
   );
 }
 
@@ -937,9 +1086,7 @@ function ProcessingView({ generation }: { generation: Generation }) {
                 ) : null}
               </div>
               <div className="flex-1">
-                <p className={`text-sm font-medium ${active || done ? "text-foreground" : "text-muted-foreground"}`}>
-                  {step.label}
-                </p>
+                <p className={`text-sm font-medium ${active || done ? "text-foreground" : "text-muted-foreground"}`}>{step.label}</p>
                 {active && <p className="text-xs text-muted-foreground mt-0.5">{step.desc}</p>}
               </div>
             </div>
