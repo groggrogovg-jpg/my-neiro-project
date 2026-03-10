@@ -9,9 +9,11 @@ function getStars(): number {
 
 export default function DevPage() {
   const [stars, setStars] = useState(getStars);
+  const [custom, setCustom] = useState("");
   const [, navigate] = useLocation();
 
   const set = (n: number) => {
+    if (isNaN(n) || n < 0) return;
     localStorage.setItem(STARS_KEY, String(n));
     setStars(n);
     window.dispatchEvent(new StorageEvent("storage", { key: STARS_KEY, newValue: String(n) }));
@@ -24,8 +26,8 @@ export default function DevPage() {
         <p className="text-sm text-muted-foreground">
           Текущий баланс: <span className="font-bold text-amber-500">⭐ {stars}</span>
         </p>
-        <div className="grid grid-cols-2 gap-2">
-          {[100, 500, 1000, 9999].map((n) => (
+        <div className="grid grid-cols-3 gap-2">
+          {[20, 50, 100, 500, 1000, 9999].map((n) => (
             <button
               key={n}
               onClick={() => set(n)}
@@ -34,6 +36,22 @@ export default function DevPage() {
               ⭐ {n}
             </button>
           ))}
+        </div>
+        <div className="flex gap-2">
+          <input
+            type="number"
+            min={0}
+            value={custom}
+            onChange={(e) => setCustom(e.target.value)}
+            placeholder="Своё число"
+            className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
+          />
+          <button
+            onClick={() => { set(Number(custom)); setCustom(""); }}
+            className="rounded-lg bg-primary text-primary-foreground px-4 py-2 text-sm font-medium hover:bg-primary/90 transition-colors"
+          >
+            Задать
+          </button>
         </div>
         <button
           onClick={() => set(0)}
