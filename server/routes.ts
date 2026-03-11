@@ -235,7 +235,7 @@ async function createKieTryonTask(
     model: "nano-banana-2",
     input: {
       prompt: "Virtual try-on: dress the person in the second image's clothing. Keep the person's face, body, pose, and background exactly as in the first image. Only replace their outfit with the garment from the second image. Photorealistic result, natural lighting, seamless fit.",
-      images: [personUrl, garmentUrl],
+      image_input: [personUrl, garmentUrl],
       aspect_ratio: "9:16",
       resolution: "1K",
       output_format: "png",
