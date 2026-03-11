@@ -233,43 +233,34 @@ async function runOpenAITryon(
   personMime: string,
   garmentMime: string,
 ): Promise<string> {
-  const personBase64 = personBuffer.toString("base64");
   const garmentBase64 = garmentBuffer.toString("base64");
 
   console.log(`[tryon] ▶ Analyzing garment with GPT-4o...`);
 
+  // Only analyze the garment — avoid describing real people to prevent content filter blocks
   const garmentAnalysis = await openai.chat.completions.create({
     model: "gpt-4o",
-    max_tokens: 400,
+    max_tokens: 500,
     messages: [{
       role: "user",
       content: [
-        { type: "text", text: "Describe this clothing item in detail for an AI image generator. Include: type of garment, exact color(s), fabric/material look, pattern if any, style (casual/formal/etc), key visual features. Be specific and concise. Reply in English." },
+        {
+          type: "text",
+          text: `You are a fashion copywriter. Analyze this clothing item and write a DALL-E 3 image generation prompt for a professional fashion catalog photo.
+
+Include: garment type, exact colors, fabric appearance, pattern/print if any, fit/silhouette, style category, key design details.
+
+Format your response as a single paragraph starting with: "Professional fashion catalog photograph of a fashion model wearing". Keep it under 200 words. Focus only on the clothing — never describe the model's physical characteristics, age, ethnicity, or body. End with: "Clean white studio background, professional lighting, full body shot."`,
+        },
         { type: "image_url", image_url: { url: `data:${garmentMime};base64,${garmentBase64}` } }
       ]
     }]
   });
 
-  const garmentDesc = garmentAnalysis.choices[0].message.content || "clothing item";
-  console.log(`[tryon] ✓ Garment: ${garmentDesc.substring(0, 100)}...`);
+  const dallePrompt = garmentAnalysis.choices[0].message.content || 
+    "Professional fashion catalog photograph of a fashion model wearing stylish clothing. Clean white studio background, professional lighting, full body shot.";
 
-  const personAnalysis = await openai.chat.completions.create({
-    model: "gpt-4o",
-    max_tokens: 300,
-    messages: [{
-      role: "user",
-      content: [
-        { type: "text", text: "Describe the person in this photo in detail: gender appearance, approximate age, hair color and style, skin tone, body build, pose, background. Reply in English, be concise." },
-        { type: "image_url", image_url: { url: `data:${personMime};base64,${personBase64}` } }
-      ]
-    }]
-  });
-
-  const personDesc = personAnalysis.choices[0].message.content || "person standing";
-  console.log(`[tryon] ✓ Person: ${personDesc.substring(0, 100)}...`);
-
-  const dallePrompt = `Fashion photography, professional studio lighting. A person who is ${personDesc} wearing the following outfit: ${garmentDesc}. Full body shot showing the complete outfit. Clean background, high quality, photorealistic.`;
-
+  console.log(`[tryon] ✓ Prompt: ${dallePrompt.substring(0, 120)}...`);
   console.log(`[tryon] ▶ Generating try-on image with DALL-E 3...`);
 
   const imageResponse = await openai.images.generate({

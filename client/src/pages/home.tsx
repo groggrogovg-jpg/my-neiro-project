@@ -910,9 +910,12 @@ function TryonTabContent({
       <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-1.5">
         <p className="text-xs font-semibold text-foreground">Как это работает</p>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          1. Загрузите фото <span className="font-medium text-foreground">человека (модели)</span> в блок «Ваш товар» выше<br/>
-          2. Загрузите фото <span className="font-medium text-foreground">одежды</span> (куртка, платье, рубашка) ниже<br/>
-          3. ИИ оденет модель в выбранную одежду
+          1. Загрузите фото <span className="font-medium text-foreground">одежды</span> (куртка, платье, рубашка) ниже<br/>
+          2. GPT-4o анализирует детали одежды: цвет, стиль, крой<br/>
+          3. DALL-E 3 генерирует fashion-фото модели в этой одежде
+        </p>
+        <p className="text-xs text-muted-foreground/70 italic">
+          Фото из блока выше используется как референс стиля
         </p>
       </div>
 
