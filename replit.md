@@ -51,7 +51,7 @@
 - CDN URLs: `https://tempfile.redpandaai.co/kieai/...`
 - Card models: `nano-banana-pro`, `nano-banana-2` → `input.image_input` (array)
 - Video model: `kling/v2-1-standard` → `input.image_url` (string), `input.duration` (string)
-- Tryon model: `nano-banana-2` → `input.images` (array of 2 URLs)
+- Tryon model: `nano-banana-2` → `input.image_input` (array of 2 URLs) — fallback from flux1-kontext (currently broken on kie.ai, returns 500)
 - Task create: `POST https://api.kie.ai/api/v1/jobs/createTask`
 - Task poll: `GET https://api.kie.ai/api/v1/jobs/recordInfo?taskId=...`
 
