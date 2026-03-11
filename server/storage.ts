@@ -64,6 +64,7 @@ export class MemStorage implements IStorage {
       model: gen.model ?? "nano-banana-pro",
       aspectRatio: gen.aspectRatio ?? "1:1",
       notes: gen.notes ?? null,
+      generationType: (gen as any).generationType ?? "card",
       createdAt: new Date(),
     };
     this.generations.set(id, generation);

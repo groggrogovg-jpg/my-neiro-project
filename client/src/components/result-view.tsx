@@ -15,6 +15,8 @@ import {
   Copy,
   Check,
   ExternalLink,
+  Video,
+  Camera,
 } from "lucide-react";
 
 interface ResultViewProps {
@@ -24,7 +26,14 @@ interface ResultViewProps {
 
 export default function ResultView({ generation, onNewGeneration }: ResultViewProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const analysis = generation.gptAnalysis as GptAnalysis | null;
+
+  const genType = (generation as any).generationType as string | undefined;
+  const isVideo = genType === "video";
+  const isTryon = genType === "tryon";
+
+  const mediaUrl = generation.resultImageUrl;
 
   const copyToClipboard = async (text: string, field: string) => {
     await navigator.clipboard.writeText(text);
@@ -32,37 +41,56 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
     setTimeout(() => setCopiedField(null), 2000);
   };
 
-  const handleDownload = () => {
-    if (!generation.resultImageUrl) return;
-    const a = document.createElement("a");
-    a.href = generation.resultImageUrl;
-    a.download = `kardomatik-${generation.id}.png`;
-    a.target = "_blank";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+  const handleDownload = async () => {
+    if (!mediaUrl) return;
+    setDownloading(true);
+    try {
+      const proxyUrl = `/api/proxy-image?url=${encodeURIComponent(mediaUrl)}`;
+      const resp = await fetch(proxyUrl);
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const ext = isVideo ? "mp4" : "png";
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `kardomatik-${generation.id}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    } finally {
+      setDownloading(false);
+    }
   };
+
+  const headerTitle = isVideo ? "Видео готово!" : isTryon ? "Примерка готова!" : "Карточка готова!";
+  const newLabel = isVideo ? "Новое видео" : isTryon ? "Новая примерка" : "Новая карточка";
+  const HeaderIcon = isVideo ? Video : isTryon ? Camera : CheckCircle2;
+  const modelBadge = isVideo
+    ? "Kling 1.5 Standard"
+    : isTryon
+    ? "Kolors Try-On"
+    : generation.model === "nano-banana-pro"
+    ? "Nano Banana Pro"
+    : "Nano Banana 2";
 
   return (
     <div className="space-y-5">
       <Card className="overflow-hidden">
-        <div className="p-4 border-b border-border flex items-center justify-between gap-3">
+        <div className="p-4 border-b border-border flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />
-            <span className="text-sm font-semibold text-foreground">Карточка готова!</span>
-            {generation.model && (
-              <Badge variant="secondary" className="text-xs hidden sm:inline-flex">
-                <Sparkles className="w-2.5 h-2.5 mr-1" />
-                {generation.model === "nano-banana-pro" ? "Nano Banana Pro" : "Nano Banana 2"}
-                {generation.aspectRatio && ` · ${generation.aspectRatio}`}
-              </Badge>
-            )}
+            <HeaderIcon className="w-4 h-4 text-green-500 flex-shrink-0" />
+            <span className="text-sm font-semibold text-foreground">{headerTitle}</span>
+            <Badge variant="secondary" className="text-xs hidden sm:inline-flex">
+              <Sparkles className="w-2.5 h-2.5 mr-1" />
+              {modelBadge}
+              {!isVideo && !isTryon && generation.aspectRatio && ` · ${generation.aspectRatio}`}
+            </Badge>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <Button
               variant="outline"
               size="sm"
-              onClick={() => window.open(generation.resultImageUrl!, "_blank")}
+              onClick={() => window.open(mediaUrl!, "_blank")}
               data-testid="button-open"
             >
               <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
@@ -72,10 +100,11 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
               variant="outline"
               size="sm"
               onClick={handleDownload}
+              disabled={downloading}
               data-testid="button-download"
             >
               <Download className="w-3.5 h-3.5 mr-1.5" />
-              Скачать
+              {downloading ? "Скачиваем..." : "Скачать"}
             </Button>
             <Button
               size="sm"
@@ -83,30 +112,41 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
               data-testid="button-new-generation"
             >
               <Plus className="w-3.5 h-3.5 mr-1.5" />
-              Новая карточка
+              {newLabel}
             </Button>
           </div>
         </div>
 
         <div className="p-4">
           <div className="rounded-lg overflow-hidden bg-muted flex items-center justify-center" style={{ minHeight: 320 }}>
-            {generation.resultImageUrl ? (
-              <img
-                src={generation.resultImageUrl}
-                alt="Готовая карточка товара"
-                className="w-full h-full object-contain max-h-[520px]"
-                data-testid="img-result"
-              />
+            {mediaUrl ? (
+              isVideo ? (
+                <video
+                  src={mediaUrl}
+                  controls
+                  autoPlay
+                  loop
+                  className="w-full max-h-[520px] object-contain"
+                  data-testid="video-result"
+                />
+              ) : (
+                <img
+                  src={mediaUrl}
+                  alt={isVideo ? "Видео" : isTryon ? "Примерка одежды" : "Готовая карточка товара"}
+                  className="w-full h-full object-contain max-h-[520px]"
+                  data-testid="img-result"
+                />
+              )
             ) : (
               <div className="text-center text-muted-foreground text-sm p-8">
-                Изображение загружается...
+                {isVideo ? "Видео загружается..." : "Изображение загружается..."}
               </div>
             )}
           </div>
         </div>
       </Card>
 
-      {analysis && (
+      {analysis && !isVideo && !isTryon && (
         <Card className="p-5 space-y-5">
           <div className="flex items-center gap-2">
             <Target className="w-4 h-4 text-primary flex-shrink-0" />

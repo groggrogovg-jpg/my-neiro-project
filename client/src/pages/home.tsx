@@ -16,7 +16,8 @@ import {
   CheckSquare, Square,
 } from "lucide-react";
 import type { Generation } from "@shared/schema";
-import { MODELS, ASPECT_RATIOS, INITIAL_STARS, starsToGenerations, type ModelId, type AspectRatioId } from "@shared/schema";
+import { MODELS, ASPECT_RATIOS, INITIAL_STARS, starsToGenerations, VIDEO_STAR_COSTS, TRYON_STAR_COST, type ModelId, type AspectRatioId } from "@shared/schema";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 const STARS_KEY = "kardo_stars";
 
@@ -65,6 +66,9 @@ export default function Home() {
   const [videoLooping, setVideoLooping] = useState(false);
   const [videoCardMode, setVideoCardMode] = useState(false);
   const [videoDesc, setVideoDesc] = useState("");
+  const [tryonGarmentFile, setTryonGarmentFile] = useState<File | null>(null);
+  const [tryonGarmentUrl, setTryonGarmentUrl] = useState<string | null>(null);
+  const tryonGarmentInputRef = useRef<HTMLInputElement>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
@@ -184,9 +188,15 @@ export default function Home() {
   }, [polledGeneration?.status]);
 
   const currentModel = MODELS.find((m) => m.id === selectedModel)!;
-  const canGenerate = stars >= currentModel.stars && selectedFiles.length > 0;
+  const videoStars = VIDEO_STAR_COSTS[videoDuration];
 
-  const generateMutation = useMutation({
+  const canGenerate =
+    activeTab === "card" ? (stars >= currentModel.stars && selectedFiles.length > 0) :
+    activeTab === "video" ? (stars >= videoStars && selectedFiles.length > 0) :
+    activeTab === "photo" ? (stars >= TRYON_STAR_COST && selectedFiles.length > 0 && !!tryonGarmentFile) :
+    false;
+
+  const cardMutation = useMutation({
     mutationFn: async (file: File) => {
       const formData = new FormData();
       formData.append("image", file);
@@ -212,6 +222,55 @@ export default function Home() {
     },
   });
 
+  const videoMutation = useMutation({
+    mutationFn: async ({ file, duration, prompt }: { file: File; duration: number; prompt: string }) => {
+      const formData = new FormData();
+      formData.append("image", file);
+      formData.append("duration", String(duration));
+      if (prompt.trim()) formData.append("prompt", prompt.trim());
+      const response = await fetch("/api/generate-video", { method: "POST", body: formData });
+      if (!response.ok) {
+        const text = await response.text();
+        let msg = "Ошибка";
+        try { msg = JSON.parse(text)?.error || msg; } catch {}
+        throw new Error(msg);
+      }
+      return response.json();
+    },
+    onSuccess: (data) => {
+      pendingStarCostRef.current = VIDEO_STAR_COSTS[videoDuration];
+      setActiveGenerationId(data.id);
+      queryClient.invalidateQueries({ queryKey: ["/api/generations"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Ошибка запуска видео", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const tryonMutation = useMutation({
+    mutationFn: async ({ personFile, garmentFile }: { personFile: File; garmentFile: File }) => {
+      const formData = new FormData();
+      formData.append("person", personFile);
+      formData.append("garment", garmentFile);
+      const response = await fetch("/api/generate-tryon", { method: "POST", body: formData });
+      if (!response.ok) {
+        const text = await response.text();
+        let msg = "Ошибка";
+        try { msg = JSON.parse(text)?.error || msg; } catch {}
+        throw new Error(msg);
+      }
+      return response.json();
+    },
+    onSuccess: (data) => {
+      pendingStarCostRef.current = TRYON_STAR_COST;
+      setActiveGenerationId(data.id);
+      queryClient.invalidateQueries({ queryKey: ["/api/generations"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Ошибка примерки", description: err.message, variant: "destructive" });
+    },
+  });
+
   const handleFilesAdd = useCallback((files: FileList | File[]) => {
     const arr = Array.from(files).slice(0, 4 - selectedFiles.length);
     if (!arr.length) return;
@@ -234,8 +293,17 @@ export default function Home() {
   }, [handleFilesAdd]);
 
   const handleGenerate = () => {
-    if (!selectedFiles[0] || !canGenerate) return;
-    generateMutation.mutate(selectedFiles[0]);
+    if (!canGenerate) return;
+    if (activeTab === "video") {
+      if (!selectedFiles[0]) return;
+      videoMutation.mutate({ file: selectedFiles[0], duration: videoDuration, prompt: videoDesc });
+    } else if (activeTab === "photo") {
+      if (!selectedFiles[0] || !tryonGarmentFile) return;
+      tryonMutation.mutate({ personFile: selectedFiles[0], garmentFile: tryonGarmentFile });
+    } else {
+      if (!selectedFiles[0]) return;
+      cardMutation.mutate(selectedFiles[0]);
+    }
   };
 
   const handleNewGeneration = () => {
@@ -384,10 +452,16 @@ export default function Home() {
               setVideoCardMode={setVideoCardMode}
               videoDesc={videoDesc}
               setVideoDesc={setVideoDesc}
+              tryonGarmentFile={tryonGarmentFile}
+              setTryonGarmentFile={setTryonGarmentFile}
+              tryonGarmentUrl={tryonGarmentUrl}
+              setTryonGarmentUrl={setTryonGarmentUrl}
+              tryonGarmentInputRef={tryonGarmentInputRef}
               stars={stars}
               canGenerate={canGenerate}
               currentModel={currentModel}
-              isPending={generateMutation.isPending}
+              videoStars={videoStars}
+              isPending={cardMutation.isPending || videoMutation.isPending || tryonMutation.isPending}
               hasFiles={selectedFiles.length > 0}
               onGenerate={handleGenerate}
             />
@@ -530,7 +604,8 @@ function GenerateBlock({
   videoLooping, setVideoLooping,
   videoCardMode, setVideoCardMode,
   videoDesc, setVideoDesc,
-  stars, canGenerate, currentModel, isPending, hasFiles,
+  tryonGarmentFile, setTryonGarmentFile, tryonGarmentUrl, setTryonGarmentUrl, tryonGarmentInputRef,
+  stars, canGenerate, currentModel, videoStars, isPending, hasFiles,
   onGenerate,
 }: {
   activeTab: ContentTab; setActiveTab: (t: ContentTab) => void;
@@ -543,8 +618,12 @@ function GenerateBlock({
   videoLooping: boolean; setVideoLooping: (v: boolean) => void;
   videoCardMode: boolean; setVideoCardMode: (v: boolean) => void;
   videoDesc: string; setVideoDesc: (v: string) => void;
+  tryonGarmentFile: File | null; setTryonGarmentFile: (f: File | null) => void;
+  tryonGarmentUrl: string | null; setTryonGarmentUrl: (u: string | null) => void;
+  tryonGarmentInputRef: React.RefObject<HTMLInputElement>;
   stars: number; canGenerate: boolean;
   currentModel: typeof MODELS[number];
+  videoStars: number;
   isPending: boolean; hasFiles: boolean;
   onGenerate: () => void;
 }) {
@@ -555,9 +634,9 @@ function GenerateBlock({
   ];
 
   const tabDesc: Record<ContentTab, string> = {
-    photo: "Улучшайте и обрабатывайте фото товара",
-    card: "Делайте готовые карточки товара с инфографикой и текстом",
-    video: "Превращайте любое изображение в короткое видео",
+    photo: "Виртуальная примерка одежды на модель",
+    card: "Готовые карточки товара с инфографикой и текстом",
+    video: "Превращайте изображение в короткое видео",
   };
 
   return (
@@ -608,11 +687,13 @@ function GenerateBlock({
       )}
 
       {activeTab === "photo" && (
-        <PhotoTabContent
-          notes={notes}
-          setNotes={setNotes}
-          advancedOpen={advancedOpen}
-          setAdvancedOpen={setAdvancedOpen}
+        <TryonTabContent
+          tryonGarmentFile={tryonGarmentFile}
+          setTryonGarmentFile={setTryonGarmentFile}
+          tryonGarmentUrl={tryonGarmentUrl}
+          setTryonGarmentUrl={setTryonGarmentUrl}
+          tryonGarmentInputRef={tryonGarmentInputRef}
+          hasPersonPhoto={hasFiles}
         />
       )}
 
@@ -628,31 +709,54 @@ function GenerateBlock({
           setVideoCardMode={setVideoCardMode}
           advancedOpen={advancedOpen}
           setAdvancedOpen={setAdvancedOpen}
+          videoStars={videoStars}
+          hasFiles={hasFiles}
         />
       )}
 
       <div className="mt-4">
-        {!hasFiles && (
+        {activeTab === "card" && !hasFiles && (
           <p className="text-xs text-muted-foreground text-center mb-2">Сначала загрузите фото товара</p>
         )}
-        {hasFiles && stars < currentModel.stars && (
+        {activeTab === "photo" && !hasFiles && (
+          <p className="text-xs text-muted-foreground text-center mb-2">Загрузите фото человека в блоке выше</p>
+        )}
+        {activeTab === "photo" && hasFiles && !tryonGarmentFile && (
+          <p className="text-xs text-muted-foreground text-center mb-2">Загрузите фото одежды ниже</p>
+        )}
+        {activeTab === "video" && !hasFiles && (
+          <p className="text-xs text-muted-foreground text-center mb-2">Загрузите фото для создания видео</p>
+        )}
+        {activeTab === "card" && hasFiles && stars < currentModel.stars && (
           <p className="text-xs text-destructive text-center mb-2">
             Недостаточно звёзд. Нужно {currentModel.stars} ⭐, у вас {stars} ⭐
+          </p>
+        )}
+        {activeTab === "video" && hasFiles && stars < videoStars && (
+          <p className="text-xs text-destructive text-center mb-2">
+            Недостаточно звёзд. Нужно {videoStars} ⭐, у вас {stars} ⭐
+          </p>
+        )}
+        {activeTab === "photo" && hasFiles && tryonGarmentFile && stars < TRYON_STAR_COST && (
+          <p className="text-xs text-destructive text-center mb-2">
+            Недостаточно звёзд. Нужно {TRYON_STAR_COST} ⭐, у вас {stars} ⭐
           </p>
         )}
         <Button
           className="w-full font-semibold"
           size="lg"
-          onClick={stars < currentModel.stars || !hasFiles ? undefined : onGenerate}
-          disabled={isPending}
+          onClick={canGenerate && !isPending ? onGenerate : undefined}
+          disabled={isPending || !canGenerate}
           data-testid="button-generate"
         >
           {isPending ? (
             <><div className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin mr-2" />Запускаем...</>
           ) : stars === 0 ? (
-            <><Link href="/pricing" className="flex items-center gap-2 w-full justify-center"><Star className="w-4 h-4" />Пополнить искры</Link></>
+            <Link href="/pricing" className="flex items-center gap-2 w-full justify-center"><Star className="w-4 h-4" />Пополнить звёзды</Link>
           ) : activeTab === "video" ? (
-            <><Sparkles className="w-4 h-4 mr-2" />{hasFiles ? "Создать видео" : "Загрузите фото"}</>
+            <><Sparkles className="w-4 h-4 mr-2" />{hasFiles ? `Создать видео · ${videoStars} ⭐` : "Загрузите фото"}</>
+          ) : activeTab === "photo" ? (
+            <><Sparkles className="w-4 h-4 mr-2" />{hasFiles && tryonGarmentFile ? `Примерить · ${TRYON_STAR_COST} ⭐` : "Загрузите фото и одежду"}</>
           ) : (
             <><Sparkles className="w-4 h-4 mr-2" />{hasFiles ? `Создать карточку · ${currentModel.stars} ⭐` : "Загрузите фото"}</>
           )}
@@ -744,21 +848,39 @@ function CardTabContent({
 
           <div>
             <p className="text-xs font-medium text-foreground mb-2">Формат</p>
-            <div className="flex gap-1.5 flex-wrap">
-              {FORMATS.map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => handleFormatSelect(f.id)}
-                  data-testid={`format-${f.id.replace(":", "x")}`}
-                  className={`px-3 py-1 rounded-md text-xs font-medium border transition-all ${
-                    selectedFormat === f.id
-                      ? "bg-foreground text-background border-foreground"
-                      : "border-border text-muted-foreground hover:border-primary/50 hover:text-foreground"
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div className="flex gap-2 flex-wrap">
+              {FORMATS.map((f) => {
+                const [w, h] = f.id.split(":").map(Number);
+                const scale = 16 / Math.max(w, h);
+                const sw = Math.round(w * scale);
+                const sh = Math.round(h * scale);
+                const isSelected = selectedFormat === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    onClick={() => handleFormatSelect(f.id)}
+                    data-testid={`format-${f.id.replace(":", "x")}`}
+                    className={`flex flex-col items-center gap-1 px-3 py-2 rounded-md text-xs font-medium border transition-all ${
+                      isSelected
+                        ? "bg-foreground text-background border-foreground"
+                        : "border-border text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                    }`}
+                  >
+                    <svg width={sw} height={sh} viewBox={`0 0 ${sw} ${sh}`} className="flex-shrink-0">
+                      <rect
+                        x={0.5} y={0.5} width={sw - 1} height={sh - 1}
+                        rx={1}
+                        fill={isSelected ? "currentColor" : "transparent"}
+                        stroke="currentColor"
+                        strokeWidth={1.5}
+                        strokeOpacity={isSelected ? 0.4 : 0.6}
+                        fillOpacity={isSelected ? 0.2 : 0}
+                      />
+                    </svg>
+                    <span>{f.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -767,44 +889,80 @@ function CardTabContent({
   );
 }
 
-function PhotoTabContent({
-  notes, setNotes, advancedOpen, setAdvancedOpen,
+function TryonTabContent({
+  tryonGarmentFile, setTryonGarmentFile, tryonGarmentUrl, setTryonGarmentUrl,
+  tryonGarmentInputRef, hasPersonPhoto,
 }: {
-  notes: string; setNotes: (v: string) => void;
-  advancedOpen: boolean; setAdvancedOpen: (v: boolean) => void;
+  tryonGarmentFile: File | null; setTryonGarmentFile: (f: File | null) => void;
+  tryonGarmentUrl: string | null; setTryonGarmentUrl: (u: string | null) => void;
+  tryonGarmentInputRef: React.RefObject<HTMLInputElement>;
+  hasPersonPhoto: boolean;
 }) {
+  const handleGarmentSelect = (files: FileList | null) => {
+    if (!files || !files[0]) return;
+    const file = files[0];
+    setTryonGarmentFile(file);
+    setTryonGarmentUrl(URL.createObjectURL(file));
+  };
+
   return (
     <div className="space-y-4">
-      <div>
-        <div className="flex items-center justify-between mb-1.5">
-          <p className="text-xs font-medium text-foreground">Описание / пожелания</p>
-        </div>
-        <Textarea
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          placeholder="Например: убрать фон, улучшить освещение, добавить тени..."
-          rows={3}
-          className="resize-none text-sm"
-          data-testid="input-notes"
-        />
+      <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-1.5">
+        <p className="text-xs font-semibold text-foreground">Как это работает</p>
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          1. Загрузите фото <span className="font-medium text-foreground">человека (модели)</span> в блок «Ваш товар» выше<br/>
+          2. Загрузите фото <span className="font-medium text-foreground">одежды</span> (куртка, платье, рубашка) ниже<br/>
+          3. ИИ оденет модель в выбранную одежду
+        </p>
       </div>
 
-      <button
-        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
-        onClick={() => setAdvancedOpen(!advancedOpen)}
-      >
-        {advancedOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-        Расширенные настройки
-      </button>
-
-      {advancedOpen && (
-        <div className="space-y-3 pt-1 border-t border-border">
-          <div>
-            <p className="text-xs font-medium text-foreground mb-1.5">Фон-референс</p>
-            <SmallUploadZone label="Необязательно" />
-          </div>
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <p className="text-xs font-medium text-foreground">Фото человека (модели)</p>
+          <span className={`text-xs px-1.5 py-0.5 rounded ${hasPersonPhoto ? "bg-green-500/10 text-green-600" : "bg-muted text-muted-foreground"}`}>
+            {hasPersonPhoto ? "✓ Загружено" : "Блок выше ↑"}
+          </span>
         </div>
-      )}
+        <p className="text-xs text-muted-foreground">Загрузите фото человека в блоке «Ваш товар» вверху страницы</p>
+      </div>
+
+      <div>
+        <p className="text-xs font-medium text-foreground mb-1.5">Фото одежды</p>
+        <input
+          ref={tryonGarmentInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => { handleGarmentSelect(e.target.files); e.target.value = ""; }}
+          data-testid="input-garment"
+        />
+        {tryonGarmentUrl ? (
+          <div className="relative rounded-lg overflow-hidden border border-border">
+            <img src={tryonGarmentUrl} alt="Одежда" className="w-full h-32 object-cover" />
+            <button
+              onClick={() => { setTryonGarmentFile(null); setTryonGarmentUrl(null); }}
+              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-background/80 backdrop-blur-sm border border-border flex items-center justify-center hover:bg-destructive hover:text-destructive-foreground transition-colors"
+              data-testid="button-remove-garment"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={() => tryonGarmentInputRef.current?.click()}
+            className="w-full rounded-lg border-2 border-dashed border-border hover:border-primary/50 transition-colors py-6 flex flex-col items-center gap-2"
+            data-testid="button-upload-garment"
+          >
+            <ImagePlus className="w-6 h-6 text-muted-foreground/60" />
+            <span className="text-xs text-muted-foreground">Куртка, платье, рубашка...</span>
+          </button>
+        )}
+      </div>
+
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">Kolors Virtual Try-On</span>
+        <span>— ИИ-примерка · {TRYON_STAR_COST} ⭐</span>
+      </div>
     </div>
   );
 }
@@ -812,37 +970,50 @@ function PhotoTabContent({
 function VideoTabContent({
   videoDesc, setVideoDesc, videoDuration, setVideoDuration,
   videoLooping, setVideoLooping, videoCardMode, setVideoCardMode,
-  advancedOpen, setAdvancedOpen,
+  advancedOpen, setAdvancedOpen, videoStars, hasFiles,
 }: {
   videoDesc: string; setVideoDesc: (v: string) => void;
   videoDuration: VideoDuration; setVideoDuration: (v: VideoDuration) => void;
   videoLooping: boolean; setVideoLooping: (v: boolean) => void;
   videoCardMode: boolean; setVideoCardMode: (v: boolean) => void;
   advancedOpen: boolean; setAdvancedOpen: (v: boolean) => void;
+  videoStars: number; hasFiles: boolean;
 }) {
   return (
+    <TooltipProvider>
     <div className="space-y-4">
-      <div>
-        <p className="text-xs font-medium text-foreground mb-1.5 flex items-center gap-1">
-          Фото-основа
-        </p>
-        <SmallUploadZone label="Сначала сгенерируйте" disabled />
-        <p className="text-xs text-muted-foreground mt-1">Выберите изображение, из которого хотите сделать видео</p>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">Kling 1.5 Standard</span>
+          <span>· {videoStars} ⭐</span>
+        </div>
+        <span className={`text-xs ${hasFiles ? "text-green-600 font-medium" : "text-muted-foreground"}`}>
+          {hasFiles ? "✓ Фото загружено" : "Загрузите фото ↑"}
+        </span>
       </div>
 
       <div>
         <div className="flex items-center justify-between mb-1.5">
-          <p className="text-xs font-medium text-foreground">Описание видео</p>
+          <div className="flex items-center gap-1">
+            <p className="text-xs font-medium text-foreground">Описание видео</p>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Info className="w-3 h-3 text-muted-foreground cursor-help" />
+              </TooltipTrigger>
+              <TooltipContent side="right" className="max-w-48 text-xs">
+                Опишите движение: камера приближается, товар вращается, плавный зум... Чем точнее — тем лучше результат
+              </TooltipContent>
+            </Tooltip>
+          </div>
           <button className="flex items-center gap-1 text-xs text-primary font-medium opacity-70 hover:opacity-100 transition-opacity">
             <Sparkles className="w-3 h-3" />
             AI идея
           </button>
         </div>
-        <p className="text-xs text-muted-foreground mb-1.5">Опишите, каким должно быть видео: движение камеры, эффекты, настроение.</p>
         <Textarea
           value={videoDesc}
           onChange={(e) => setVideoDesc(e.target.value.slice(0, 1500))}
-          placeholder="Например: Плавное приближение к товару, вращение на 360°, динамичная смена ракурсов..."
+          placeholder="Например: плавное приближение к товару, медленное вращение на 360°, кинематографическая съёмка..."
           rows={4}
           className="resize-none text-sm"
           data-testid="input-video-desc"
@@ -850,13 +1021,8 @@ function VideoTabContent({
         <p className="text-right text-xs text-muted-foreground mt-1">{videoDesc.length}/1500</p>
       </div>
 
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">Kling 1.5 Standard</span>
-        <span>— модель видеогенерации</span>
-      </div>
-
       <button
-        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors w-full"
         onClick={() => setAdvancedOpen(!advancedOpen)}
         data-testid="button-advanced-video"
       >
@@ -867,54 +1033,77 @@ function VideoTabContent({
       {advancedOpen && (
         <div className="space-y-4 pt-1 border-t border-border">
           <div>
-            <p className="text-xs font-medium text-foreground mb-2">Длительность видео</p>
+            <div className="flex items-center gap-1 mb-2">
+              <p className="text-xs font-medium text-foreground">Длительность</p>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Info className="w-3 h-3 text-muted-foreground cursor-help" />
+                </TooltipTrigger>
+                <TooltipContent side="right" className="max-w-48 text-xs">
+                  5 сек = {VIDEO_STAR_COSTS[5]} ⭐. 10 сек = {VIDEO_STAR_COSTS[10]} ⭐. Для соцсетей достаточно 5 секунд
+                </TooltipContent>
+              </Tooltip>
+            </div>
             <div className="flex gap-2">
               {([5, 10] as VideoDuration[]).map((d) => (
                 <button
                   key={d}
                   onClick={() => setVideoDuration(d)}
                   data-testid={`duration-${d}`}
-                  className={`flex-1 py-2 rounded-lg text-sm font-medium border transition-all ${
+                  className={`flex-1 py-2 rounded-lg text-sm font-medium border transition-all flex flex-col items-center ${
                     videoDuration === d
                       ? "bg-foreground text-background border-foreground"
                       : "border-border text-muted-foreground hover:border-primary/50"
                   }`}
                 >
-                  {d} сек
+                  <span>{d} сек</span>
+                  <span className="text-xs opacity-60">{VIDEO_STAR_COSTS[d as VideoDuration]} ⭐</span>
                 </button>
               ))}
             </div>
           </div>
 
-          <button
-            className="flex items-center gap-2 w-full text-left"
-            onClick={() => setVideoCardMode(!videoCardMode)}
-            data-testid="toggle-card-mode"
-          >
-            {videoCardMode ? <CheckSquare className="w-4 h-4 text-primary flex-shrink-0" /> : <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />}
-            <span className="text-xs text-foreground">Режим карточки</span>
-            <Info className="w-3 h-3 text-muted-foreground ml-auto" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              className="flex items-center gap-2 flex-1 text-left"
+              onClick={() => setVideoLooping(!videoLooping)}
+              data-testid="toggle-looping"
+            >
+              {videoLooping ? <CheckSquare className="w-4 h-4 text-primary flex-shrink-0" /> : <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />}
+              <span className="text-xs text-foreground">Цикличное видео</span>
+            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Info className="w-3 h-3 text-muted-foreground cursor-help" />
+              </TooltipTrigger>
+              <TooltipContent side="left" className="max-w-48 text-xs">
+                Видео бесшовно зациклится — для баннеров и витрин маркетплейсов
+              </TooltipContent>
+            </Tooltip>
+          </div>
 
-          <button
-            className="flex items-center gap-2 w-full text-left"
-            onClick={() => setVideoLooping(!videoLooping)}
-            data-testid="toggle-looping"
-          >
-            {videoLooping ? <CheckSquare className="w-4 h-4 text-primary flex-shrink-0" /> : <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />}
-            <span className="text-xs text-foreground">Цикличное видео</span>
-            <Info className="w-3 h-3 text-muted-foreground ml-auto" />
-          </button>
-
-          <div>
-            <p className="text-xs font-medium text-foreground mb-1.5 flex items-center gap-1">
-              Финальный кадр <Info className="w-3 h-3 text-muted-foreground" />
-            </p>
-            <SmallUploadZone label="Необязательно" />
+          <div className="flex items-center gap-2">
+            <button
+              className="flex items-center gap-2 flex-1 text-left"
+              onClick={() => setVideoCardMode(!videoCardMode)}
+              data-testid="toggle-card-mode"
+            >
+              {videoCardMode ? <CheckSquare className="w-4 h-4 text-primary flex-shrink-0" /> : <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />}
+              <span className="text-xs text-foreground">Режим карточки</span>
+            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Info className="w-3 h-3 text-muted-foreground cursor-help" />
+              </TooltipTrigger>
+              <TooltipContent side="left" className="max-w-48 text-xs">
+                ИИ добавит текстовые блоки и элементы дизайна как на карточке товара
+              </TooltipContent>
+            </Tooltip>
           </div>
         </div>
       )}
     </div>
+    </TooltipProvider>
   );
 }
 
@@ -1041,27 +1230,59 @@ function StarBalance({ stars }: { stars: number }) {
 }
 
 function ProcessingView({ generation }: { generation: Generation }) {
-  const steps = [
+  const genType = (generation as any).generationType as string | undefined;
+  const isVideo = genType === "video";
+  const isTryon = genType === "tryon";
+
+  const cardSteps = [
     { key: "analyzing", label: "Анализ товара (GPT-4o)", desc: "Изучаем фото и создаём продающий текст" },
     { key: "uploading", label: "Подготовка изображения", desc: "Загружаем фото для обработки" },
     { key: "generating", label: "Генерация карточки (Nano Banana)", desc: "ИИ создаёт профессиональный дизайн" },
   ];
+  const videoSteps = [
+    { key: "uploading", label: "Загрузка фото", desc: "Подготавливаем изображение для видеогенерации" },
+    { key: "generating", label: "Создание видео (Kling 1.5)", desc: "ИИ анимирует изображение. Это занимает 2–5 минут" },
+    { key: "done", label: "Финальная обработка", desc: "Проверяем и сохраняем видео" },
+  ];
+  const tryonSteps = [
+    { key: "uploading", label: "Загрузка фото", desc: "Подготавливаем фото человека и одежды" },
+    { key: "generating", label: "Примерка одежды (Kolors)", desc: "ИИ одевает модель. Занимает 1–2 минуты" },
+    { key: "done", label: "Готово!", desc: "Результат примерки сохранён" },
+  ];
+
+  const steps = isVideo ? videoSteps : isTryon ? tryonSteps : cardSteps;
   const currentIdx = steps.findIndex((s) => s.key === generation.status);
   const modelInfo = MODELS.find((m) => m.id === generation.model);
+
+  const title = isVideo ? "Создаём видео..." : isTryon ? "Примеряем одежду..." : "Создаём карточку товара...";
+  const timeEst = isVideo ? "Обычно занимает 2–5 минут" : isTryon ? "Обычно занимает 1–2 минуты" : "Обычно занимает 1–3 минуты";
+  const icon = isVideo ? <Video className="w-6 h-6 text-primary animate-pulse" /> : isTryon ? <Camera className="w-6 h-6 text-primary animate-pulse" /> : <Sparkles className="w-6 h-6 text-primary animate-pulse" />;
 
   return (
     <Card className="p-6 space-y-6">
       <div className="text-center">
         <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-3 relative">
-          <Sparkles className="w-6 h-6 text-primary animate-pulse" />
+          {icon}
           <div className="absolute inset-0 rounded-full border-2 border-primary/20 animate-ping" />
         </div>
-        <h3 className="font-semibold text-foreground mb-1">Создаём карточку товара...</h3>
-        <p className="text-sm text-muted-foreground">Обычно занимает 1–3 минуты</p>
-        {modelInfo && (
+        <h3 className="font-semibold text-foreground mb-1">{title}</h3>
+        <p className="text-sm text-muted-foreground">{timeEst}</p>
+        {!isVideo && !isTryon && modelInfo && (
           <div className="inline-flex items-center gap-1.5 mt-2 text-xs text-muted-foreground bg-muted px-2.5 py-1 rounded-full">
             <Zap className="w-3 h-3" />
             {modelInfo.name} · {generation.aspectRatio}
+          </div>
+        )}
+        {isVideo && (
+          <div className="inline-flex items-center gap-1.5 mt-2 text-xs text-muted-foreground bg-muted px-2.5 py-1 rounded-full">
+            <Zap className="w-3 h-3" />
+            Kling 1.5 Standard
+          </div>
+        )}
+        {isTryon && (
+          <div className="inline-flex items-center gap-1.5 mt-2 text-xs text-muted-foreground bg-muted px-2.5 py-1 rounded-full">
+            <Zap className="w-3 h-3" />
+            Kolors Virtual Try-On
           </div>
         )}
       </div>
@@ -1094,7 +1315,7 @@ function ProcessingView({ generation }: { generation: Generation }) {
         })}
       </div>
 
-      {(generation.gptAnalysis as any)?.title && (
+      {!isVideo && !isTryon && (generation.gptAnalysis as any)?.title && (
         <>
           <Separator />
           <div className="space-y-1.5 p-3 bg-muted/50 rounded-md">

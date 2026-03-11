@@ -21,6 +21,7 @@ export const generations = pgTable("generations", {
   model: text("model").default("nano-banana-pro"),
   aspectRatio: text("aspect_ratio").default("1:1"),
   notes: text("notes"),
+  generationType: text("generation_type").default("card"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -105,6 +106,9 @@ export const ASPECT_RATIOS = [
 export type AspectRatioId = (typeof ASPECT_RATIOS)[number]["id"];
 
 export const INITIAL_STARS = 10;
+
+export const VIDEO_STAR_COSTS: Record<5 | 10, number> = { 5: 5, 10: 10 };
+export const TRYON_STAR_COST = 5;
 
 export const TEST_MODE = false;
 export const TEST_PRICE_FACTOR = 0.01;

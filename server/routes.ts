@@ -178,8 +178,10 @@ async function getKieTaskResult(taskId: string): Promise<{ status: string; resul
 
   if (state === "success" || state === "completed") {
     const resultJson = data.resultJson ? JSON.parse(data.resultJson) : null;
-    const urls = resultJson?.resultUrls || resultJson?.images || [];
-    const resultUrl = urls[0] || null;
+    const imageUrls = resultJson?.resultUrls || resultJson?.images || [];
+    const works = resultJson?.works || [];
+    const videoUrl = works[0]?.video?.resource_without_watermark || works[0]?.video?.resource || null;
+    const resultUrl = videoUrl || imageUrls[0] || null;
     console.log(`[kie.ai] ✓ Task ${taskId} SUCCESS resultUrl=${resultUrl}`);
     return { status: "success", resultUrl };
   } else if (state === "failed" || state === "error") {
@@ -188,6 +190,73 @@ async function getKieTaskResult(taskId: string): Promise<{ status: string; resul
   } else {
     return { status: "processing" };
   }
+}
+
+async function createKieVideoTask(
+  imageUrl: string,
+  prompt: string,
+  duration: number = 5,
+): Promise<string> {
+  const payload = {
+    model: "kling-v1-5-standard",
+    input: {
+      prompt: prompt || "Smooth cinematic product showcase, slow rotation, professional studio lighting",
+      image_input: [imageUrl],
+      duration,
+      aspect_ratio: "9:16",
+    },
+  };
+
+  console.log(`[kie.ai] ▶ Creating VIDEO task model=kling-v1-5-standard duration=${duration}s`);
+
+  const response = await axios.post(
+    `${KIE_BASE_URL}/jobs/createTask`,
+    payload,
+    {
+      headers: { Authorization: `Bearer ${KIE_API_KEY}`, "Content-Type": "application/json" },
+      timeout: 30000,
+    }
+  );
+
+  console.log(`[kie.ai] createVideoTask response:`, JSON.stringify(response.data));
+
+  if (response.data?.data?.taskId) {
+    console.log(`[kie.ai] ✓ Video task created taskId=${response.data.data.taskId}`);
+    return response.data.data.taskId;
+  }
+  throw new Error(`Не удалось создать видео-задачу в kie.ai. Ответ: ${JSON.stringify(response.data)}`);
+}
+
+async function createKieTryonTask(
+  personImageUrl: string,
+  garmentImageUrl: string,
+): Promise<string> {
+  const payload = {
+    model: "kolors-virtual-try-on",
+    input: {
+      model_image: personImageUrl,
+      garment_image: garmentImageUrl,
+    },
+  };
+
+  console.log(`[kie.ai] ▶ Creating TRYON task model=kolors-virtual-try-on`);
+
+  const response = await axios.post(
+    `${KIE_BASE_URL}/jobs/createTask`,
+    payload,
+    {
+      headers: { Authorization: `Bearer ${KIE_API_KEY}`, "Content-Type": "application/json" },
+      timeout: 30000,
+    }
+  );
+
+  console.log(`[kie.ai] createTryonTask response:`, JSON.stringify(response.data));
+
+  if (response.data?.data?.taskId) {
+    console.log(`[kie.ai] ✓ Tryon task created taskId=${response.data.data.taskId}`);
+    return response.data.data.taskId;
+  }
+  throw new Error(`Не удалось создать tryon-задачу в kie.ai. Ответ: ${JSON.stringify(response.data)}`);
 }
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
@@ -250,18 +319,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           await storage.updateGeneration(generation.id, { status: "generating" });
           console.log(`[generate] ✓ Status → generating`);
 
-          const [taskId, backgroundTaskId] = await Promise.all([
-            createKieTask(imageUrl, analysis.prompt, model, aspectRatio, resolution),
-            createKieTask(
-              imageUrl,
-              `Professional clean background only. ${analysis.designStyle} style. Smooth gradient background, absolutely no product, no person, no text, no overlays, no logos. Studio lighting, soft shadows. Perfect for placing a product on top. High quality.`,
-              model,
-              aspectRatio,
-              resolution
-            ),
-          ]);
-          await storage.updateGeneration(generation.id, { kieTaskId: taskId, backgroundTaskId, status: "generating" });
-          console.log(`[generate] ✓ kie.ai tasks linked taskId=${taskId} backgroundTaskId=${backgroundTaskId} id=${generation.id}`);
+          const taskId = await createKieTask(imageUrl, analysis.prompt, model, aspectRatio, resolution);
+          await storage.updateGeneration(generation.id, { kieTaskId: taskId, status: "generating" });
+          console.log(`[generate] ✓ kie.ai task linked taskId=${taskId} id=${generation.id}`);
 
         } catch (err: any) {
           const axiosDetail = err?.response?.data ? ` [${JSON.stringify(err.response.data)}]` : "";
@@ -277,6 +337,97 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     } catch (err: any) {
       console.error(`[generate] ✗ FATAL ERROR: ${err.message}`);
       res.status(500).json({ error: err.message || "Ошибка сервера" });
+    }
+  });
+
+  app.post("/api/generate-video", upload.single("image"), async (req: Request, res: Response) => {
+    try {
+      if (!req.file) return res.status(400).json({ error: "Изображение не загружено" });
+
+      const imageBuffer = req.file.buffer;
+      const filename = req.file.originalname || "product.jpg";
+      const duration = parseInt(req.body?.duration as string) || 5;
+      const prompt = (req.body?.prompt as string) || "";
+
+      console.log(`[generate-video] ▶ START file=${filename} duration=${duration}s`);
+
+      const generation = await storage.createGeneration({
+        originalImageUrl: `data:${req.file.mimetype};base64,${imageBuffer.toString("base64")}`,
+        status: "uploading",
+        model: "kling-v1-5-standard",
+        aspectRatio: "9:16",
+        generationType: "video",
+      } as any);
+
+      res.json({ id: generation.id, status: "uploading" });
+
+      (async () => {
+        try {
+          const imageUrl = await uploadImageToKie(imageBuffer, filename);
+          console.log(`[generate-video] ✓ Image uploaded: ${imageUrl}`);
+          await storage.updateGeneration(generation.id, { status: "generating" });
+
+          const taskId = await createKieVideoTask(imageUrl, prompt, duration);
+          await storage.updateGeneration(generation.id, { kieTaskId: taskId, status: "generating" });
+          console.log(`[generate-video] ✓ Video task created taskId=${taskId} id=${generation.id}`);
+        } catch (err: any) {
+          console.error(`[generate-video] ✗ ERROR id=${generation.id}: ${err.message}`);
+          await storage.updateGeneration(generation.id, { status: "error", errorMessage: err.message });
+        }
+      })();
+
+    } catch (err: any) {
+      console.error(`[generate-video] ✗ FATAL: ${err.message}`);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/generate-tryon", upload.fields([
+    { name: "person", maxCount: 1 },
+    { name: "garment", maxCount: 1 },
+  ]), async (req: Request, res: Response) => {
+    try {
+      const files = req.files as Record<string, Express.Multer.File[]>;
+      const personFile = files?.person?.[0];
+      const garmentFile = files?.garment?.[0];
+
+      if (!personFile || !garmentFile) {
+        return res.status(400).json({ error: "Нужны оба фото: человека и одежды" });
+      }
+
+      console.log(`[generate-tryon] ▶ START person=${personFile.originalname} garment=${garmentFile.originalname}`);
+
+      const generation = await storage.createGeneration({
+        originalImageUrl: `data:${personFile.mimetype};base64,${personFile.buffer.toString("base64")}`,
+        status: "uploading",
+        model: "kolors-virtual-try-on",
+        aspectRatio: "3:4",
+        generationType: "tryon",
+      } as any);
+
+      res.json({ id: generation.id, status: "uploading" });
+
+      (async () => {
+        try {
+          const [personUrl, garmentUrl] = await Promise.all([
+            uploadImageToKie(personFile.buffer, personFile.originalname),
+            uploadImageToKie(garmentFile.buffer, garmentFile.originalname),
+          ]);
+          console.log(`[generate-tryon] ✓ Images uploaded`);
+          await storage.updateGeneration(generation.id, { status: "generating" });
+
+          const taskId = await createKieTryonTask(personUrl, garmentUrl);
+          await storage.updateGeneration(generation.id, { kieTaskId: taskId, status: "generating" });
+          console.log(`[generate-tryon] ✓ Tryon task created taskId=${taskId} id=${generation.id}`);
+        } catch (err: any) {
+          console.error(`[generate-tryon] ✗ ERROR id=${generation.id}: ${err.message}`);
+          await storage.updateGeneration(generation.id, { status: "error", errorMessage: err.message });
+        }
+      })();
+
+    } catch (err: any) {
+      console.error(`[generate-tryon] ✗ FATAL: ${err.message}`);
+      res.status(500).json({ error: err.message });
     }
   });
 
