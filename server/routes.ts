@@ -227,36 +227,64 @@ async function createKieVideoTask(
   throw new Error(`Не удалось создать видео-задачу в kie.ai. Ответ: ${JSON.stringify(response.data)}`);
 }
 
-async function createKieTryonTask(
-  personImageUrl: string,
-  garmentImageUrl: string,
+async function runOpenAITryon(
+  personBuffer: Buffer,
+  garmentBuffer: Buffer,
+  personMime: string,
+  garmentMime: string,
 ): Promise<string> {
-  const payload = {
-    model: "kolors-virtual-try-on",
-    input: {
-      model_image: personImageUrl,
-      garment_image: garmentImageUrl,
-    },
-  };
+  const personBase64 = personBuffer.toString("base64");
+  const garmentBase64 = garmentBuffer.toString("base64");
 
-  console.log(`[kie.ai] ▶ Creating TRYON task model=kolors-virtual-try-on`);
+  console.log(`[tryon] ▶ Analyzing garment with GPT-4o...`);
 
-  const response = await axios.post(
-    `${KIE_BASE_URL}/jobs/createTask`,
-    payload,
-    {
-      headers: { Authorization: `Bearer ${KIE_API_KEY}`, "Content-Type": "application/json" },
-      timeout: 30000,
-    }
-  );
+  const garmentAnalysis = await openai.chat.completions.create({
+    model: "gpt-4o",
+    max_tokens: 400,
+    messages: [{
+      role: "user",
+      content: [
+        { type: "text", text: "Describe this clothing item in detail for an AI image generator. Include: type of garment, exact color(s), fabric/material look, pattern if any, style (casual/formal/etc), key visual features. Be specific and concise. Reply in English." },
+        { type: "image_url", image_url: { url: `data:${garmentMime};base64,${garmentBase64}` } }
+      ]
+    }]
+  });
 
-  console.log(`[kie.ai] createTryonTask response:`, JSON.stringify(response.data));
+  const garmentDesc = garmentAnalysis.choices[0].message.content || "clothing item";
+  console.log(`[tryon] ✓ Garment: ${garmentDesc.substring(0, 100)}...`);
 
-  if (response.data?.data?.taskId) {
-    console.log(`[kie.ai] ✓ Tryon task created taskId=${response.data.data.taskId}`);
-    return response.data.data.taskId;
-  }
-  throw new Error(`Не удалось создать tryon-задачу в kie.ai. Ответ: ${JSON.stringify(response.data)}`);
+  const personAnalysis = await openai.chat.completions.create({
+    model: "gpt-4o",
+    max_tokens: 300,
+    messages: [{
+      role: "user",
+      content: [
+        { type: "text", text: "Describe the person in this photo in detail: gender appearance, approximate age, hair color and style, skin tone, body build, pose, background. Reply in English, be concise." },
+        { type: "image_url", image_url: { url: `data:${personMime};base64,${personBase64}` } }
+      ]
+    }]
+  });
+
+  const personDesc = personAnalysis.choices[0].message.content || "person standing";
+  console.log(`[tryon] ✓ Person: ${personDesc.substring(0, 100)}...`);
+
+  const dallePrompt = `Fashion photography, professional studio lighting. A person who is ${personDesc} wearing the following outfit: ${garmentDesc}. Full body shot showing the complete outfit. Clean background, high quality, photorealistic.`;
+
+  console.log(`[tryon] ▶ Generating try-on image with DALL-E 3...`);
+
+  const imageResponse = await openai.images.generate({
+    model: "dall-e-3",
+    prompt: dallePrompt.substring(0, 3500),
+    n: 1,
+    size: "1024x1792",
+    quality: "standard",
+  });
+
+  const resultUrl = imageResponse.data[0]?.url;
+  if (!resultUrl) throw new Error("DALL-E 3 не вернул изображение");
+
+  console.log(`[tryon] ✓ Try-on image generated`);
+  return resultUrl;
 }
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
@@ -399,26 +427,27 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
       const generation = await storage.createGeneration({
         originalImageUrl: `data:${personFile.mimetype};base64,${personFile.buffer.toString("base64")}`,
-        status: "uploading",
-        model: "kolors-virtual-try-on",
-        aspectRatio: "3:4",
+        status: "generating",
+        model: "gpt-4o-dalle3",
+        aspectRatio: "9:16",
         generationType: "tryon",
       } as any);
 
-      res.json({ id: generation.id, status: "uploading" });
+      res.json({ id: generation.id, status: "generating" });
 
       (async () => {
         try {
-          const [personUrl, garmentUrl] = await Promise.all([
-            uploadImageToKie(personFile.buffer, personFile.originalname),
-            uploadImageToKie(garmentFile.buffer, garmentFile.originalname),
-          ]);
-          console.log(`[generate-tryon] ✓ Images uploaded`);
-          await storage.updateGeneration(generation.id, { status: "generating" });
-
-          const taskId = await createKieTryonTask(personUrl, garmentUrl);
-          await storage.updateGeneration(generation.id, { kieTaskId: taskId, status: "generating" });
-          console.log(`[generate-tryon] ✓ Tryon task created taskId=${taskId} id=${generation.id}`);
+          const resultUrl = await runOpenAITryon(
+            personFile.buffer,
+            garmentFile.buffer,
+            personFile.mimetype,
+            garmentFile.mimetype,
+          );
+          console.log(`[generate-tryon] ✓ Result url=${resultUrl.substring(0, 60)}... id=${generation.id}`);
+          await storage.updateGeneration(generation.id, {
+            status: "done",
+            resultImageUrl: resultUrl,
+          });
         } catch (err: any) {
           console.error(`[generate-tryon] ✗ ERROR id=${generation.id}: ${err.message}`);
           await storage.updateGeneration(generation.id, { status: "error", errorMessage: err.message });

@@ -960,7 +960,7 @@ function TryonTabContent({
       </div>
 
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">Kolors Virtual Try-On</span>
+        <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">GPT-4o + DALL-E 3</span>
         <span>— ИИ-примерка · {TRYON_STAR_COST} ⭐</span>
       </div>
     </div>
@@ -1245,9 +1245,9 @@ function ProcessingView({ generation }: { generation: Generation }) {
     { key: "done", label: "Финальная обработка", desc: "Проверяем и сохраняем видео" },
   ];
   const tryonSteps = [
-    { key: "uploading", label: "Загрузка фото", desc: "Подготавливаем фото человека и одежды" },
-    { key: "generating", label: "Примерка одежды (Kolors)", desc: "ИИ одевает модель. Занимает 1–2 минуты" },
-    { key: "done", label: "Готово!", desc: "Результат примерки сохранён" },
+    { key: "generating", label: "Анализ фото (GPT-4o)", desc: "ИИ изучает одежду и внешность человека" },
+    { key: "generating2", label: "Генерация примерки (DALL-E 3)", desc: "Создаём реалистичный образ. Занимает 1–2 минуты" },
+    { key: "done", label: "Готово!", desc: "Примерка сохранена" },
   ];
 
   const steps = isVideo ? videoSteps : isTryon ? tryonSteps : cardSteps;
@@ -1282,7 +1282,7 @@ function ProcessingView({ generation }: { generation: Generation }) {
         {isTryon && (
           <div className="inline-flex items-center gap-1.5 mt-2 text-xs text-muted-foreground bg-muted px-2.5 py-1 rounded-full">
             <Zap className="w-3 h-3" />
-            Kolors Virtual Try-On
+            GPT-4o + DALL-E 3
           </div>
         )}
       </div>

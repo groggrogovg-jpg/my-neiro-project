@@ -68,7 +68,7 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
   const modelBadge = isVideo
     ? "Kling 1.5 Standard"
     : isTryon
-    ? "Kolors Try-On"
+    ? "GPT-4o + DALL-E 3"
     : generation.model === "nano-banana-pro"
     ? "Nano Banana Pro"
     : "Nano Banana 2";
