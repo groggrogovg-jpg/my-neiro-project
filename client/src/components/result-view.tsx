@@ -66,9 +66,9 @@ export default function ResultView({ generation, onNewGeneration }: ResultViewPr
   const newLabel = isVideo ? "Новое видео" : isTryon ? "Новая примерка" : "Новая карточка";
   const HeaderIcon = isVideo ? Video : isTryon ? Camera : CheckCircle2;
   const modelBadge = isVideo
-    ? "Kling 1.5 Standard"
+    ? "Kling v2.1"
     : isTryon
-    ? "GPT-4o + DALL-E 3"
+    ? "Nano Banana 2"
     : generation.model === "nano-banana-pro"
     ? "Nano Banana Pro"
     : "Nano Banana 2";

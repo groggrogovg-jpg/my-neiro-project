@@ -198,16 +198,16 @@ async function createKieVideoTask(
   duration: number = 5,
 ): Promise<string> {
   const payload = {
-    model: "kling-v1-5-standard",
+    model: "kling/v2-1-standard",
     input: {
       prompt: prompt || "Smooth cinematic product showcase, slow rotation, professional studio lighting",
-      image_input: [imageUrl],
-      duration,
+      image_url: imageUrl,
+      duration: String(duration),
       aspect_ratio: "9:16",
     },
   };
 
-  console.log(`[kie.ai] ▶ Creating VIDEO task model=kling-v1-5-standard duration=${duration}s`);
+  console.log(`[kie.ai] ▶ Creating VIDEO task model=kling/v2-1-standard duration=${duration}s`);
 
   const response = await axios.post(
     `${KIE_BASE_URL}/jobs/createTask`,
@@ -227,55 +227,41 @@ async function createKieVideoTask(
   throw new Error(`Не удалось создать видео-задачу в kie.ai. Ответ: ${JSON.stringify(response.data)}`);
 }
 
-async function runOpenAITryon(
-  personBuffer: Buffer,
-  garmentBuffer: Buffer,
-  personMime: string,
-  garmentMime: string,
+async function createKieTryonTask(
+  personUrl: string,
+  garmentUrl: string,
 ): Promise<string> {
-  const garmentBase64 = garmentBuffer.toString("base64");
+  const payload = {
+    model: "nano-banana-2",
+    input: {
+      prompt: "Virtual try-on: dress the person in the second image's clothing. Keep the person's face, body, pose, and background exactly as in the first image. Only replace their outfit with the garment from the second image. Photorealistic result, natural lighting, seamless fit.",
+      images: [personUrl, garmentUrl],
+      aspect_ratio: "9:16",
+      resolution: "1K",
+      output_format: "png",
+    },
+  };
 
-  console.log(`[tryon] ▶ Analyzing garment with GPT-4o...`);
+  console.log(`[kie.ai] ▶ Creating TRYON task model=nano-banana-2`);
+  console.log(`[kie.ai]   personUrl=${personUrl.substring(0, 80)}...`);
+  console.log(`[kie.ai]   garmentUrl=${garmentUrl.substring(0, 80)}...`);
 
-  // Only analyze the garment — avoid describing real people to prevent content filter blocks
-  const garmentAnalysis = await openai.chat.completions.create({
-    model: "gpt-4o",
-    max_tokens: 500,
-    messages: [{
-      role: "user",
-      content: [
-        {
-          type: "text",
-          text: `You are a fashion copywriter. Analyze this clothing item and write a DALL-E 3 image generation prompt for a professional fashion catalog photo.
+  const response = await axios.post(
+    `${KIE_BASE_URL}/jobs/createTask`,
+    payload,
+    {
+      headers: { Authorization: `Bearer ${KIE_API_KEY}`, "Content-Type": "application/json" },
+      timeout: 30000,
+    }
+  );
 
-Include: garment type, exact colors, fabric appearance, pattern/print if any, fit/silhouette, style category, key design details.
+  console.log(`[kie.ai] createTryonTask response:`, JSON.stringify(response.data));
 
-Format your response as a single paragraph starting with: "Professional fashion catalog photograph of a fashion model wearing". Keep it under 200 words. Focus only on the clothing — never describe the model's physical characteristics, age, ethnicity, or body. End with: "Clean white studio background, professional lighting, full body shot."`,
-        },
-        { type: "image_url", image_url: { url: `data:${garmentMime};base64,${garmentBase64}` } }
-      ]
-    }]
-  });
-
-  const dallePrompt = garmentAnalysis.choices[0].message.content || 
-    "Professional fashion catalog photograph of a fashion model wearing stylish clothing. Clean white studio background, professional lighting, full body shot.";
-
-  console.log(`[tryon] ✓ Prompt: ${dallePrompt.substring(0, 120)}...`);
-  console.log(`[tryon] ▶ Generating try-on image with DALL-E 3...`);
-
-  const imageResponse = await openai.images.generate({
-    model: "dall-e-3",
-    prompt: dallePrompt.substring(0, 3500),
-    n: 1,
-    size: "1024x1792",
-    quality: "standard",
-  });
-
-  const resultUrl = imageResponse.data[0]?.url;
-  if (!resultUrl) throw new Error("DALL-E 3 не вернул изображение");
-
-  console.log(`[tryon] ✓ Try-on image generated`);
-  return resultUrl;
+  if (response.data?.data?.taskId) {
+    console.log(`[kie.ai] ✓ Tryon task created taskId=${response.data.data.taskId}`);
+    return response.data.data.taskId;
+  }
+  throw new Error(`Не удалось создать задачу примерки в kie.ai. Ответ: ${JSON.stringify(response.data)}`);
 }
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
@@ -373,7 +359,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const generation = await storage.createGeneration({
         originalImageUrl: `data:${req.file.mimetype};base64,${imageBuffer.toString("base64")}`,
         status: "uploading",
-        model: "kling-v1-5-standard",
+        model: "kling/v2-1-standard",
         aspectRatio: "9:16",
         generationType: "video",
       } as any);
@@ -390,8 +376,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           await storage.updateGeneration(generation.id, { kieTaskId: taskId, status: "generating" });
           console.log(`[generate-video] ✓ Video task created taskId=${taskId} id=${generation.id}`);
         } catch (err: any) {
-          console.error(`[generate-video] ✗ ERROR id=${generation.id}: ${err.message}`);
-          await storage.updateGeneration(generation.id, { status: "error", errorMessage: err.message });
+          const axiosDetail = err?.response?.data ? ` [${JSON.stringify(err.response.data)}]` : "";
+          console.error(`[generate-video] ✗ ERROR id=${generation.id}: ${err.message}${axiosDetail}`);
+          await storage.updateGeneration(generation.id, { status: "error", errorMessage: err.message + axiosDetail });
         }
       })();
 
@@ -418,30 +405,30 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
       const generation = await storage.createGeneration({
         originalImageUrl: `data:${personFile.mimetype};base64,${personFile.buffer.toString("base64")}`,
-        status: "generating",
-        model: "gpt-4o-dalle3",
+        status: "uploading",
+        model: "nano-banana-2",
         aspectRatio: "9:16",
         generationType: "tryon",
       } as any);
 
-      res.json({ id: generation.id, status: "generating" });
+      res.json({ id: generation.id, status: "uploading" });
 
       (async () => {
         try {
-          const resultUrl = await runOpenAITryon(
-            personFile.buffer,
-            garmentFile.buffer,
-            personFile.mimetype,
-            garmentFile.mimetype,
-          );
-          console.log(`[generate-tryon] ✓ Result url=${resultUrl.substring(0, 60)}... id=${generation.id}`);
-          await storage.updateGeneration(generation.id, {
-            status: "done",
-            resultImageUrl: resultUrl,
-          });
+          const personUrl = await uploadImageToKie(personFile.buffer, `person_${Date.now()}.jpg`);
+          console.log(`[generate-tryon] ✓ Person uploaded: ${personUrl}`);
+          const garmentUrl = await uploadImageToKie(garmentFile.buffer, `garment_${Date.now()}.jpg`);
+          console.log(`[generate-tryon] ✓ Garment uploaded: ${garmentUrl}`);
+
+          await storage.updateGeneration(generation.id, { status: "generating" });
+
+          const taskId = await createKieTryonTask(personUrl, garmentUrl);
+          await storage.updateGeneration(generation.id, { kieTaskId: taskId, status: "generating" });
+          console.log(`[generate-tryon] ✓ Tryon task created taskId=${taskId} id=${generation.id}`);
         } catch (err: any) {
-          console.error(`[generate-tryon] ✗ ERROR id=${generation.id}: ${err.message}`);
-          await storage.updateGeneration(generation.id, { status: "error", errorMessage: err.message });
+          const axiosDetail = err?.response?.data ? ` [${JSON.stringify(err.response.data)}]` : "";
+          console.error(`[generate-tryon] ✗ ERROR id=${generation.id}: ${err.message}${axiosDetail}`);
+          await storage.updateGeneration(generation.id, { status: "error", errorMessage: err.message + axiosDetail });
         }
       })();
 

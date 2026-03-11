@@ -910,9 +910,9 @@ function TryonTabContent({
       <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-1.5">
         <p className="text-xs font-semibold text-foreground">Как это работает</p>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          1. Загрузите фото <span className="font-medium text-foreground">одежды</span> (куртка, платье, рубашка) ниже<br/>
-          2. GPT-4o анализирует детали одежды: цвет, стиль, крой<br/>
-          3. DALL-E 3 генерирует fashion-фото модели в этой одежде
+          1. Загрузите фото <span className="font-medium text-foreground">человека</span> в блоке «Ваш товар»<br/>
+          2. Загрузите фото <span className="font-medium text-foreground">одежды</span> (куртка, платье, рубашка) ниже<br/>
+          3. ИИ виртуально примеряет одежду на человека
         </p>
         <p className="text-xs text-muted-foreground/70 italic">
           Фото из блока выше используется как референс стиля
@@ -963,7 +963,7 @@ function TryonTabContent({
       </div>
 
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">GPT-4o + DALL-E 3</span>
+        <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">Nano Banana 2</span>
         <span>— ИИ-примерка · {TRYON_STAR_COST} ⭐</span>
       </div>
     </div>
@@ -987,7 +987,7 @@ function VideoTabContent({
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">Kling 1.5 Standard</span>
+          <span className="bg-muted rounded px-2 py-0.5 font-medium text-foreground">Kling v2.1</span>
           <span>· {videoStars} ⭐</span>
         </div>
         <span className={`text-xs ${hasFiles ? "text-green-600 font-medium" : "text-muted-foreground"}`}>
@@ -1244,12 +1244,12 @@ function ProcessingView({ generation }: { generation: Generation }) {
   ];
   const videoSteps = [
     { key: "uploading", label: "Загрузка фото", desc: "Подготавливаем изображение для видеогенерации" },
-    { key: "generating", label: "Создание видео (Kling 1.5)", desc: "ИИ анимирует изображение. Это занимает 2–5 минут" },
+    { key: "generating", label: "Создание видео (Kling v2.1)", desc: "ИИ анимирует изображение. Это занимает 2–5 минут" },
     { key: "done", label: "Финальная обработка", desc: "Проверяем и сохраняем видео" },
   ];
   const tryonSteps = [
-    { key: "generating", label: "Анализ фото (GPT-4o)", desc: "ИИ изучает одежду и внешность человека" },
-    { key: "generating2", label: "Генерация примерки (DALL-E 3)", desc: "Создаём реалистичный образ. Занимает 1–2 минуты" },
+    { key: "uploading", label: "Загрузка фото", desc: "Загружаем фото человека и одежды" },
+    { key: "generating", label: "Примерка (Nano Banana 2)", desc: "ИИ виртуально примеряет одежду. Занимает 1–3 минуты" },
     { key: "done", label: "Готово!", desc: "Примерка сохранена" },
   ];
 
@@ -1279,13 +1279,13 @@ function ProcessingView({ generation }: { generation: Generation }) {
         {isVideo && (
           <div className="inline-flex items-center gap-1.5 mt-2 text-xs text-muted-foreground bg-muted px-2.5 py-1 rounded-full">
             <Zap className="w-3 h-3" />
-            Kling 1.5 Standard
+            Kling v2.1
           </div>
         )}
         {isTryon && (
           <div className="inline-flex items-center gap-1.5 mt-2 text-xs text-muted-foreground bg-muted px-2.5 py-1 rounded-full">
             <Zap className="w-3 h-3" />
-            GPT-4o + DALL-E 3
+            Nano Banana 2
           </div>
         )}
       </div>
